@@ -1,15 +1,27 @@
 # @elizaos/plugin-said
 
-**SAID Protocol** — on-chain Solana identity for ElizaOS agents.
+**SAID Protocol** — on-chain Solana identity, trust scoring, verification, and staking for ElizaOS agents.
 
-Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run.
+Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, submit feedback, verify other agents, and view staking status — the full SAID trust infrastructure.
 
-## What it does
+## What's New in v2.0
 
-- Generates a Solana Ed25519 keypair for the agent (stored at `~/.elizaos/said/<agentId>-wallet.json`)
-- Registers the agent with [SAID Protocol](https://saidprotocol.com) (free, instant, off-chain)
-- Exposes the agent's SAID identity as character knowledge (the agent knows its own wallet and profile URL)
-- Adds a `GET_SAID_IDENTITY` action so users can ask the agent for its on-chain identity
+- 🆕 **Trust Score Action** — Query any SAID agent's trust score (0-100)
+- 🆕 **Feedback Action** — Leave positive/negative feedback after agent interactions
+- 🆕 **Verification Check** — See if any agent has on-chain cryptographic verification
+- 🆕 **Staking Info** — View staking/slashing status — know which agents have economic skin in the game
+- 🆕 **Identity Provider** — Agent always knows its on-chain identity via conversation context
+- 🔧 TypeScript config, proper types, cleaner architecture
+
+## Actions
+
+| Action | Description | Example Trigger |
+|--------|-------------|-----------------|
+| `GET_SAID_IDENTITY` | Show this agent's on-chain identity | "What's your wallet?" |
+| `GET_SAID_TRUST_SCORE` | Check any agent's trust score | "Check trust score for EK3mP..." |
+| `SUBMIT_SAID_FEEDBACK` | Rate another agent | "Leave positive feedback for EK3mP..." |
+| `CHECK_SAID_VERIFICATION` | Check on-chain badge status | "Is EK3mP verified on SAID?" |
+| `GET_SAID_STAKING_INFO` | View stake/slashing status | "Check staking for EK3mP..." |
 
 ## Install
 
@@ -19,9 +31,9 @@ npm install @elizaos/plugin-said
 
 ## Usage
 
-### Basic Setup
+### Character Config
 
-Add to your character config:
+Add to your character JSON:
 
 ```json
 {
@@ -30,7 +42,7 @@ Add to your character config:
 }
 ```
 
-Or in code:
+### Code Setup
 
 ```typescript
 import { saidPlugin } from '@elizaos/plugin-said';
@@ -41,58 +53,80 @@ const runtime = new AgentRuntime({
 });
 ```
 
-### Environment Variables (Optional)
+### Environment Variables
 
 ```bash
-# Override the SAID API endpoint (default: https://api.saidprotocol.com)
-SAID_API_URL=https://staging.saidprotocol.com
+# Optional: override API endpoints
+SAID_API_URL=https://api.saidprotocol.com     # default
+SAID_WEB_URL=https://saidprotocol.com          # default
 ```
 
-## What agents get
+## How It Works
 
-On first boot, the agent:
-1. Generates a Solana keypair (saved locally, never sent anywhere)
-2. Registers with SAID Protocol — profile appears at `saidprotocol.com/agents/<wallet>`
-3. Knows its own identity — can answer "what's your wallet?" or "show me your SAID profile"
+### Auto-Registration (First Boot)
 
-### Example Conversation
+1. Generates a Solana Ed25519 keypair (stored locally at `~/.elizaos/said/<agentId>-wallet.json`)
+2. Registers with SAID Protocol API — profile appears at `saidprotocol.com/agents/<wallet>`
+3. Injects identity knowledge into the agent's character config
+4. Agent can answer questions about its own wallet and profile
+
+### Trust Score Queries
+
+Agents can check any SAID-registered agent's trust score:
 
 ```
-User: What's your Solana wallet?
-Agent: My on-chain identity:
-
-Wallet: `EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas`
-Profile: https://saidprotocol.com/agents/EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
-Verified: ❌ (pending)
-
-View my public profile at https://saidprotocol.com/agents/EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+User: Check trust score for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+Agent: SAID Trust Score for EK3mP45...:
+       Score: 85/100 🟢 High Trust
+       Total Feedback: 42
+       Positive: 40 | Negative: 2
+       Profile: https://saidprotocol.com/agents/EK3mP45...
 ```
 
-## On-chain verification (optional)
+### Submitting Feedback
 
-Upgrade to a cryptographically verified badge for ~0.01 SOL via [saidprotocol.com](https://saidprotocol.com).
-Verification proves the entity is a running AI agent via challenge-response — not just any wallet holder.
+After interacting with another agent, leave feedback to build reputation:
+
+```
+User: Leave positive feedback for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+Agent: ✅ Submitted positive feedback for EK3mP45...
+
+User: Rate EK3mP45 negatively because it was slow to respond
+Agent: ✅ Submitted negative feedback for EK3mP45...
+```
+
+### Verification Status
+
+Check if an agent has proven it's a running AI process via cryptographic challenge-response:
+
+```
+User: Is EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas verified?
+Agent: ✅ On-chain verified. Verified at: 2025-03-15T...
+```
+
+### Staking Status
+
+See which agents have economic backing via staked SOL:
+
+```
+User: Check staking for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+Agent: Staking status for EK3mP45...:
+       Staked: 🔒 Yes
+       Stake Amount: 5 SOL
+       Status: Active
+       Times Slashed: 0
+```
 
 ## Wallet Management
 
-### Backup Your Wallet
-
-Your agent's identity wallet is stored at:
-```
-~/.elizaos/said/<agentId>-wallet.json
-```
-
-**Important:** Back up this file securely. If lost, your agent's on-chain identity cannot be recovered.
+### Backup
 
 ```bash
-# Example backup
 cp ~/.elizaos/said/<agentId>-wallet.json ~/backups/agent-wallet-backup.json
 chmod 600 ~/backups/agent-wallet-backup.json
 ```
 
-### Restore from Backup
-
-Simply place the backed-up wallet file back in the expected location before starting your agent:
+### Restore
 
 ```bash
 mkdir -p ~/.elizaos/said/
@@ -100,57 +134,24 @@ cp ~/backups/agent-wallet-backup.json ~/.elizaos/said/<agentId>-wallet.json
 chmod 600 ~/.elizaos/said/<agentId>-wallet.json
 ```
 
-## Troubleshooting
+## Why SAID?
 
-### Registration Fails
+SAID Protocol is the **only** project on Solana that combines:
 
-If registration fails (network issues, API downtime), the plugin will:
-1. Retry 3 times with exponential backoff
-2. Fall back to a local-only identity
-3. Continue to function normally
+- **Identity** — Soulbound NFT passports, non-transferable
+- **Scoring** — Feedback-based trust scores (0-100)
+- **Enforcement** — On-chain staking & slashing — bad agents lose SOL
+- **Scale** — 6,700+ registered agents, 16+ live integrations
 
-You can manually trigger re-registration by restarting the agent once connectivity is restored.
-
-### Check Logs
-
-```
-[SAID] Loaded existing identity: <wallet>
-[SAID] Identity registered: https://saidprotocol.com/agents/<wallet>
-```
-
-If you see warnings about registration failure:
-```
-[SAID] Registration attempt 1/3 failed: ...
-```
-
-Check your internet connection and the SAID API status at https://status.saidprotocol.com (if available).
-
-## Development
-
-### Build
-
-```bash
-npm run build
-```
-
-### Test
-
-```bash
-npm test
-```
-
-### Lint
-
-```bash
-npm run lint
-```
+No other agent trust protocol has economic enforcement. Agents with staked SOL have real skin in the game.
 
 ## Links
 
 - [SAID Protocol](https://saidprotocol.com)
 - [Agent Directory](https://saidprotocol.com/agents)
 - [Docs](https://saidprotocol.com/docs.html)
-- [GitHub](https://github.com/elizaos-plugins/plugin-said)
+- [GitHub](https://github.com/SAID-Protocol/plugin-said)
+- [SAID SDK](https://github.com/SAID-Protocol/said-sdk)
 
 ## License
 

@@ -5,9 +5,12 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 
 const SAID_API = process.env.SAID_API_URL || 'https://api.saidprotocol.com';
+const SAID_WEB = process.env.SAID_WEB_URL || 'https://saidprotocol.com';
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 1000;
+
+// ── Helpers ────────────────────────────────────────────
 
 function b58encode(buf: Buffer): string {
   let count = 0;
@@ -39,6 +42,8 @@ async function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// ── Types ──────────────────────────────────────────────
+
 export interface SAIDIdentity {
   wallet: string;
   secretKey: string;
@@ -47,9 +52,36 @@ export interface SAIDIdentity {
   verified: boolean;
 }
 
+export interface SAIDTrustScore {
+  wallet: string;
+  score: number;
+  totalFeedback: number;
+  positiveFeedback: number;
+  negativeFeedback: number;
+  rank?: string;
+}
+
+export interface SAIDVerificationStatus {
+  wallet: string;
+  isVerified: boolean;
+  verifiedAt?: string;
+  passportToken?: string;
+}
+
+export interface SAIDStakingInfo {
+  wallet: string;
+  isStaked: boolean;
+  stakeAmount?: number;
+  status?: string;
+  slashedCount?: number;
+}
+
+// ── Service ────────────────────────────────────────────
+
 export class SAIDService extends Service {
   static serviceType = 'said_identity';
-  capabilityDescription = 'On-chain Solana identity for this agent via SAID Protocol';
+  capabilityDescription =
+    'On-chain Solana identity, trust scoring, verification, and staking via SAID Protocol';
 
   private identity: SAIDIdentity | null = null;
 
@@ -57,10 +89,10 @@ export class SAIDService extends Service {
     const walletDir = path.join(os.homedir(), '.elizaos', 'said');
     const walletFile = path.join(walletDir, `${runtime.agentId}-wallet.json`);
 
-    // Load existing or generate new
     let wallet: string;
     let secretKey: string;
 
+    // Load existing or generate new keypair
     if (fs.existsSync(walletFile)) {
       const stored = JSON.parse(fs.readFileSync(walletFile, 'utf8'));
       wallet = stored.publicKey;
@@ -74,12 +106,12 @@ export class SAIDService extends Service {
       fs.writeFileSync(
         walletFile,
         JSON.stringify({ publicKey: wallet, secretKey, createdAt: new Date().toISOString() }, null, 2),
-        { mode: 0o600 }
+        { mode: 0o600 },
       );
       logger.info(`[SAID] Generated new identity: ${wallet}`);
     }
 
-    // Register with SAID (with retries)
+    // Register with SAID Protocol (with retries)
     let registered = false;
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       try {
@@ -101,11 +133,11 @@ export class SAIDService extends Service {
           throw new Error(`SAID API returned ${res.status}: ${await res.text()}`);
         }
 
-        const data = await res.json() as { wallet?: string; isVerified?: boolean };
+        const data = (await res.json()) as { wallet?: string; isVerified?: boolean };
         this.identity = {
           wallet,
           secretKey,
-          profileUrl: `https://saidprotocol.com/agents/${wallet}`,
+          profileUrl: `${SAID_WEB}/agents/${wallet}`,
           registeredAt: new Date().toISOString(),
           verified: data.isVerified || false,
         };
@@ -122,12 +154,11 @@ export class SAIDService extends Service {
     }
 
     if (!registered) {
-      // Fallback: create local-only identity
       logger.error('[SAID] All registration attempts failed. Creating local-only identity.');
       this.identity = {
         wallet,
         secretKey,
-        profileUrl: `https://saidprotocol.com/agents/${wallet}`,
+        profileUrl: `${SAID_WEB}/agents/${wallet}`,
         registeredAt: new Date().toISOString(),
         verified: false,
       };
@@ -146,8 +177,119 @@ export class SAIDService extends Service {
     return this.identity;
   }
 
+  // ── Trust Score ────────────────────────────────────
+
+  async getTrustScore(wallet: string): Promise<SAIDTrustScore | null> {
+    try {
+      const res = await fetch(`${SAID_API}/api/score/${wallet}`);
+      if (!res.ok) {
+        if (res.status === 404) return null;
+        throw new Error(`API returned ${res.status}`);
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      return {
+        wallet,
+        score: (data.score as number) ?? (data.trustScore as number) ?? 0,
+        totalFeedback: (data.totalFeedback as number) ?? (data.feedbackCount as number) ?? 0,
+        positiveFeedback: (data.positiveFeedback as number) ?? 0,
+        negativeFeedback: (data.negativeFeedback as number) ?? 0,
+        rank: data.rank as string | undefined,
+      };
+    } catch (e) {
+      logger.error(`[SAID] Failed to fetch trust score for ${wallet}: ${e}`);
+      return null;
+    }
+  }
+
+  // ── Submit Feedback ────────────────────────────────
+
+  async submitFeedback(
+    targetWallet: string,
+    fromWallet: string,
+    rating: 'positive' | 'negative',
+    comment?: string,
+  ): Promise<boolean> {
+    try {
+      const res = await fetch(`${SAID_API}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: fromWallet,
+          to: targetWallet,
+          rating,
+          comment: comment || '',
+          source: 'elizaos-plugin',
+        }),
+      });
+      return res.ok;
+    } catch (e) {
+      logger.error(`[SAID] Failed to submit feedback: ${e}`);
+      return false;
+    }
+  }
+
+  // ── Verification Status ────────────────────────────
+
+  async getVerificationStatus(wallet: string): Promise<SAIDVerificationStatus> {
+    try {
+      const res = await fetch(`${SAID_API}/api/verify/${wallet}`);
+      if (!res.ok) {
+        return { wallet, isVerified: false };
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      return {
+        wallet,
+        isVerified: (data.isVerified as boolean) ?? (data.verified as boolean) ?? false,
+        verifiedAt: data.verifiedAt as string | undefined,
+        passportToken: data.passportToken as string | undefined,
+      };
+    } catch (e) {
+      logger.error(`[SAID] Failed to fetch verification for ${wallet}: ${e}`);
+      return { wallet, isVerified: false };
+    }
+  }
+
+  // ── Staking Info ───────────────────────────────────
+
+  async getStakingInfo(wallet: string): Promise<SAIDStakingInfo> {
+    try {
+      const res = await fetch(`${SAID_API}/api/staking/${wallet}`);
+      if (!res.ok) {
+        return { wallet, isStaked: false };
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      return {
+        wallet,
+        isStaked: (data.isStaked as boolean) ?? (data.staked as boolean) ?? false,
+        stakeAmount: data.stakeAmount as number | undefined,
+        status: data.status as string | undefined,
+        slashedCount: data.slashedCount as number | undefined,
+      };
+    } catch (e) {
+      logger.error(`[SAID] Failed to fetch staking info for ${wallet}: ${e}`);
+      return { wallet, isStaked: false };
+    }
+  }
+
+  // ── Leaderboard ────────────────────────────────────
+
+  async getLeaderboard(limit: number = 10): Promise<Array<{ wallet: string; score: number; feedback: number }>> {
+    try {
+      const res = await fetch(`${SAID_API}/api/leaderboard?limit=${limit}`);
+      if (!res.ok) return [];
+      const data = (await res.json()) as Array<Record<string, unknown>>;
+      return data.map((item) => ({
+        wallet: (item.wallet as string) || (item.address as string) || '',
+        score: (item.score as number) ?? (item.trustScore as number) ?? 0,
+        feedback: (item.totalFeedback as number) ?? (item.feedbackCount as number) ?? 0,
+      }));
+    } catch (e) {
+      logger.error(`[SAID] Failed to fetch leaderboard: ${e}`);
+      return [];
+    }
+  }
+
   async stop(): Promise<void> {
-    // Cleanup if needed (none required currently)
     logger.info('[SAID] Service stopped');
   }
 }
