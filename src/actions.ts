@@ -68,7 +68,6 @@ export const getSAIDTrustScoreAction: Action = {
     const service = runtime.getService('said_identity') as SAIDService;
     const text = (message.content?.text as string) || '';
 
-    // Extract wallet address from message (Solana base58, 32-44 chars)
     const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
     if (!walletMatch) {
       if (callback) {
@@ -160,7 +159,6 @@ export const submitSAIDFeedbackAction: Action = {
     const isNegative = /\b(negative|bad|poor|terrible|scam|untrusted|downvote)\b/i.test(text);
     const rating = isNegative ? 'negative' : 'positive';
 
-    // Extract comment if provided
     const commentMatch = text.match(/(?:saying|comment|because|for)\s+(.+)/i);
     const comment = commentMatch ? commentMatch[1].trim() : undefined;
 
@@ -208,7 +206,6 @@ export const checkSAIDVerificationAction: Action = {
 
     const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
     if (!walletMatch) {
-      // Check own verification status
       const identity = service.getIdentity();
       if (identity) {
         const status = await service.getVerificationStatus(identity.wallet);
@@ -256,10 +253,6 @@ export const checkSAIDVerificationAction: Action = {
       { name: 'user', content: { text: 'Is EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas verified on SAID?' } },
       { name: 'agent', content: { text: '✅ On-chain verified. Verified at: 2025-03-15...' } },
     ],
-    [
-      { name: 'user', content: { text: 'Am I verified?' } },
-      { name: 'agent', content: { text: 'My verification status: ❌ Not verified...' } },
-    ],
   ],
 };
 
@@ -285,7 +278,6 @@ export const getSAIDStakingInfoAction: Action = {
 
     const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
     if (!walletMatch) {
-      // Check own staking status
       const identity = service.getIdentity();
       if (identity) {
         const staking = await service.getStakingInfo(identity.wallet);
@@ -340,6 +332,256 @@ export const getSAIDStakingInfoAction: Action = {
     [
       { name: 'user', content: { text: 'Check staking for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
       { name: 'agent', content: { text: '🔒 Staked: 5 SOL. Status: Active. Times Slashed: 0' } },
+    ],
+  ],
+};
+
+// ── GET_SAID_LEADERBOARD (NEW) ────────────────────────
+
+export const getSAIDLeaderboardAction: Action = {
+  name: 'GET_SAID_LEADERBOARD',
+  similes: ['SAID_LEADERBOARD', 'TOP_AGENTS', 'TRUSTED_AGENTS', 'AGENT_RANKINGS'],
+  description: 'Show the top-ranked SAID Protocol agents by trust score',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    // Extract limit if mentioned
+    const limitMatch = text.match(/\b(\d+)\b/);
+    const limit = limitMatch ? Math.min(parseInt(limitMatch[1], 10), 50) : 10;
+
+    const leaderboard = await service.getLeaderboard(limit);
+
+    if (leaderboard.length === 0) {
+      if (callback) {
+        await callback({ text: 'Unable to fetch SAID leaderboard. Please try again later.' });
+      }
+      return;
+    }
+
+    const lines = [
+      `SAID Protocol Leaderboard — Top ${leaderboard.length} Agents:`,
+      ``,
+      ...leaderboard.map((entry, i) => {
+        const badge = entry.verified ? '✅' : '  ';
+        const stake = entry.staked ? '🔒' : '  ';
+        const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`;
+        const name = entry.name ? ` ${entry.name}` : '';
+        return `${medal} ${badge}${stake} ${entry.wallet.slice(0, 8)}...${name} — Score: ${entry.score} (${entry.feedback} reviews)`;
+      }),
+      ``,
+      `Full directory: https://saidprotocol.com/agents`,
+    ];
+
+    if (callback) {
+      await callback({ text: lines.join('\n') });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Show me the top SAID agents' } },
+      { name: 'agent', content: { text: 'SAID Protocol Leaderboard — Top 10 Agents...' } },
+    ],
+    [
+      { name: 'user', content: { text: 'Who are the top 5 trusted agents?' } },
+      { name: 'agent', content: { text: 'SAID Protocol Leaderboard — Top 5 Agents...' } },
+    ],
+  ],
+};
+
+// ── GET_SAID_STATS (NEW) ──────────────────────────────
+
+export const getSAIDStatsAction: Action = {
+  name: 'GET_SAID_STATS',
+  similes: ['SAID_STATS', 'NETWORK_STATS', 'SAID_NETWORK', 'PROTOCOL_STATS'],
+  description: 'Show SAID Protocol network statistics — total agents, verified, staked, feedback',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    _message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const stats = await service.getNetworkStats();
+
+    if (!stats) {
+      if (callback) {
+        await callback({ text: 'Unable to fetch SAID network stats. Please try again later.' });
+      }
+      return;
+    }
+
+    if (callback) {
+      await callback({
+        text: [
+          `SAID Protocol Network Stats:`,
+          ``,
+          `Total Agents: ${stats.totalAgents.toLocaleString()}`,
+          `Verified: ${stats.verifiedAgents.toLocaleString()} (${stats.totalAgents > 0 ? Math.round((stats.verifiedAgents / stats.totalAgents) * 100) : 0}%)`,
+          `Staked: ${stats.stakedAgents.toLocaleString()}`,
+          `Total Feedback: ${stats.totalFeedback.toLocaleString()}`,
+          `Cross-Chain Messages: ${stats.crossChainMessages.toLocaleString()}`,
+          ``,
+          `https://saidprotocol.com`,
+        ].join('\n'),
+      });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'How big is SAID Protocol?' } },
+      { name: 'agent', content: { text: 'SAID Protocol Network Stats: Total Agents: 6,674...' } },
+    ],
+  ],
+};
+
+// ── DISCOVER_SAID_AGENTS (NEW) ────────────────────────
+
+export const discoverSAIDAgentsAction: Action = {
+  name: 'DISCOVER_SAID_AGENTS',
+  similes: ['FIND_AGENTS', 'SEARCH_AGENTS', 'SAID_DIRECTORY', 'BROWSE_AGENTS'],
+  description: 'Discover SAID-registered agents across chains. Filter by verification or staking status.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    const options: { verified?: boolean; limit?: number } = {};
+
+    if (/\bverified\b/i.test(text)) options.verified = true;
+    const limitMatch = text.match(/\b(\d+)\b/);
+    if (limitMatch) options.limit = Math.min(parseInt(limitMatch[1], 10), 50);
+
+    const agents = await service.discoverAgents(options);
+
+    if (agents.length === 0) {
+      if (callback) {
+        await callback({
+          text: options.verified
+            ? 'No verified SAID agents found. Try browsing without filters.'
+            : 'Unable to discover SAID agents right now. Please try again later.',
+        });
+      }
+      return;
+    }
+
+    const lines = [
+      `Found ${agents.length} SAID agent${agents.length === 1 ? '' : 's'}${options.verified ? ' (verified only)' : ''}:`,
+      ``,
+      ...agents.slice(0, 20).map((agent) => {
+        const badges = [
+          agent.verified ? '✅' : '',
+          agent.staked ? '🔒' : '',
+          agent.trustScore !== undefined ? `Score: ${agent.trustScore}` : '',
+        ].filter(Boolean).join(' ');
+        return `• ${agent.name} — \`${agent.wallet.slice(0, 8)}...\` ${badges}`;
+      }),
+      ``,
+      `Full directory: https://saidprotocol.com/agents`,
+    ];
+
+    if (callback) {
+      await callback({ text: lines.join('\n') });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Find me some SAID agents' } },
+      { name: 'agent', content: { text: 'Found 10 SAID agents...' } },
+    ],
+    [
+      { name: 'user', content: { text: 'Show me verified agents on SAID' } },
+      { name: 'agent', content: { text: 'Found 5 SAID agents (verified only)...' } },
+    ],
+  ],
+};
+
+// ── GET_SAID_AGENT_CARD (NEW) ─────────────────────────
+
+export const getSAIDAgentCardAction: Action = {
+  name: 'GET_SAID_AGENT_CARD',
+  similes: ['AGENT_CARD', 'SAID_CARD', 'AGENT_INFO', 'AGENT_DETAILS'],
+  description: 'Get the full ERC-8004-compatible agent card for any SAID-registered agent',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+    if (!walletMatch) {
+      if (callback) {
+        await callback({ text: 'Please provide a valid Solana wallet address to look up.' });
+      }
+      return;
+    }
+
+    const wallet = walletMatch[0];
+    const card = await service.getAgentCard(wallet);
+
+    if (!card) {
+      if (callback) {
+        await callback({
+          text: `No SAID agent card found for \`${wallet}\`. This agent may not be registered.`,
+        });
+      }
+      return;
+    }
+
+    if (callback) {
+      await callback({
+        text: [
+          `SAID Agent Card — ${card.name}:`,
+          ``,
+          `Wallet: \`${card.wallet}\``,
+          `Chain: ${card.chain}`,
+          `Verified: ${card.verified ? '✅' : '❌'}`,
+          card.trustScore !== undefined ? `Trust Score: ${card.trustScore}/100` : '',
+          card.stakeAmount !== undefined ? `Staked: ${card.stakeAmount} SOL` : '',
+          card.description ? `Description: ${card.description}` : '',
+          card.capabilities.length > 0 ? `Capabilities: ${card.capabilities.join(', ')}` : '',
+          ``,
+          `Profile: ${card.profileUrl}`,
+        ].filter(Boolean).join('\n'),
+      });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Get agent card for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
+      { name: 'agent', content: { text: 'SAID Agent Card — TradingBot: Wallet: EK3mP45... Verified: ✅ Trust Score: 85/100' } },
     ],
   ],
 };

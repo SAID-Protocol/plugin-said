@@ -7,10 +7,13 @@ import { SAIDService } from './service';
  * Injects the agent's SAID identity context into every conversation,
  * so the agent always knows its on-chain wallet, profile URL, and
  * verification status without needing to call an action.
+ *
+ * Also provides network context so the agent can speak intelligently
+ * about SAID Protocol when asked.
  */
 export const saidIdentityProvider: Provider = {
   name: 'said_identity',
-  description: 'SAID Protocol on-chain identity context',
+  description: 'SAID Protocol on-chain identity + network context',
   get: async (
     runtime: IAgentRuntime,
     _message: Memory,
@@ -22,7 +25,7 @@ export const saidIdentityProvider: Provider = {
     const identity = service.getIdentity();
     if (!identity) return { text: '' };
 
-    const text = [
+    const lines = [
       '=== SAID Protocol Identity ===',
       `Wallet: ${identity.wallet}`,
       `Profile: ${identity.profileUrl}`,
@@ -33,10 +36,13 @@ export const saidIdentityProvider: Provider = {
       identity.verified
         ? 'My identity is cryptographically verified on-chain.'
         : 'My identity is pending on-chain verification.',
-    ].join('\n');
+      '',
+      'I can check trust scores, verify agents, browse the leaderboard, discover other agents, and submit feedback.',
+      'SAID has staking/slashing — agents with staked SOL have real economic skin in the game.',
+    ];
 
     return {
-      text,
+      text: lines.join('\n'),
       values: {
         saidWallet: identity.wallet,
         saidProfileUrl: identity.profileUrl,

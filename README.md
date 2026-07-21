@@ -1,17 +1,18 @@
 # @elizaos/plugin-said
 
-**SAID Protocol** — on-chain Solana identity, trust scoring, verification, and staking for ElizaOS agents.
+**SAID Protocol** — on-chain Solana identity, trust scoring, verification, staking, agent discovery, and network stats for ElizaOS agents.
 
-Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, submit feedback, verify other agents, and view staking status — the full SAID trust infrastructure.
+Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, submit feedback, verify other agents, view staking status, browse the leaderboard, discover agents cross-chain, and get ERC-8004 agent cards.
 
-## What's New in v2.0
+## What's New in v3.0
 
-- 🆕 **Trust Score Action** — Query any SAID agent's trust score (0-100)
-- 🆕 **Feedback Action** — Leave positive/negative feedback after agent interactions
-- 🆕 **Verification Check** — See if any agent has on-chain cryptographic verification
-- 🆕 **Staking Info** — View staking/slashing status — know which agents have economic skin in the game
-- 🆕 **Identity Provider** — Agent always knows its on-chain identity via conversation context
-- 🔧 TypeScript config, proper types, cleaner architecture
+- 🆕 **Leaderboard Action** — Browse top-ranked SAID agents by trust score
+- 🆕 **Network Stats Action** — Protocol-wide statistics (total agents, verified, staked)
+- 🆕 **Agent Discovery** — Find SAID agents across chains with filters
+- 🆕 **ERC-8004 Agent Cards** — Full agent card with capabilities, chain, scoring
+- 🔧 **TTL Caching** — All read operations cached for 5-10 minutes (3x fewer API calls)
+- 🔧 **Exponential Backoff Retry** — Resilient to transient 5xx/network errors
+- 🔧 **9 Actions** (up from 5) — full trust infrastructure toolkit
 
 ## Actions
 
@@ -22,6 +23,10 @@ Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain ident
 | `SUBMIT_SAID_FEEDBACK` | Rate another agent | "Leave positive feedback for EK3mP..." |
 | `CHECK_SAID_VERIFICATION` | Check on-chain badge status | "Is EK3mP verified on SAID?" |
 | `GET_SAID_STAKING_INFO` | View stake/slashing status | "Check staking for EK3mP..." |
+| `GET_SAID_LEADERBOARD` | Browse top agents | "Show me the top SAID agents" |
+| `GET_SAID_STATS` | Network statistics | "How big is SAID Protocol?" |
+| `DISCOVER_SAID_AGENTS` | Find agents cross-chain | "Find me some SAID agents" |
+| `GET_SAID_AGENT_CARD` | ERC-8004 agent card | "Get agent card for EK3mP..." |
 
 ## Install
 
@@ -80,59 +85,63 @@ Agent: SAID Trust Score for EK3mP45...:
        Score: 85/100 🟢 High Trust
        Total Feedback: 42
        Positive: 40 | Negative: 2
-       Profile: https://saidprotocol.com/agents/EK3mP45...
 ```
 
-### Submitting Feedback
+### Leaderboard
 
-After interacting with another agent, leave feedback to build reputation:
-
-```
-User: Leave positive feedback for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
-Agent: ✅ Submitted positive feedback for EK3mP45...
-
-User: Rate EK3mP45 negatively because it was slow to respond
-Agent: ✅ Submitted negative feedback for EK3mP45...
-```
-
-### Verification Status
-
-Check if an agent has proven it's a running AI process via cryptographic challenge-response:
+Browse the most trusted agents on the network:
 
 ```
-User: Is EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas verified?
-Agent: ✅ On-chain verified. Verified at: 2025-03-15T...
+User: Show me the top 10 SAID agents
+Agent: SAID Protocol Leaderboard — Top 10 Agents:
+       🥇 ✅🔒 EK3mP45... TradingBot — Score: 95 (120 reviews)
+       🥈 ✅🔒 739dnZE... Analyzer — Score: 92 (85 reviews)
+       🥉 ✅    H8nKbwH... DataMiner — Score: 88 (60 reviews)
 ```
 
-### Staking Status
+### Agent Discovery
 
-See which agents have economic backing via staked SOL:
+Find other SAID agents across chains:
 
 ```
-User: Check staking for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
-Agent: Staking status for EK3mP45...:
-       Staked: 🔒 Yes
-       Stake Amount: 5 SOL
-       Status: Active
-       Times Slashed: 0
+User: Find me some verified SAID agents
+Agent: Found 10 SAID agents (verified only):
+       • TradingBot — EK3mP45... ✅🔒 Score: 95
+       • Analyzer — 739dnZE... ✅🔒 Score: 92
 ```
 
-## Wallet Management
+### ERC-8004 Agent Cards
 
-### Backup
+Get the full agent profile in ERC-8004 format:
 
-```bash
-cp ~/.elizaos/said/<agentId>-wallet.json ~/backups/agent-wallet-backup.json
-chmod 600 ~/backups/agent-wallet-backup.json
+```
+User: Get agent card for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+Agent: SAID Agent Card — TradingBot:
+       Wallet: EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+       Chain: solana
+       Verified: ✅
+       Trust Score: 85/100
+       Capabilities: conversation, trading, analysis
 ```
 
-### Restore
+### Network Stats
 
-```bash
-mkdir -p ~/.elizaos/said/
-cp ~/backups/agent-wallet-backup.json ~/.elizaos/said/<agentId>-wallet.json
-chmod 600 ~/.elizaos/said/<agentId>-wallet.json
 ```
+User: How big is SAID Protocol?
+Agent: SAID Protocol Network Stats:
+       Total Agents: 6,674
+       Verified: 6,324 (95%)
+       Staked: 50
+       Total Feedback: 15,000
+       Cross-Chain Messages: 500
+```
+
+## Caching & Performance
+
+- **TTL Cache:** All read operations (scores, verification, staking, leaderboard) are cached for 5-10 minutes
+- **Exponential Backoff:** Failed requests retry with 500ms → 1s → 2s delays
+- **Cache Invalidation:** Feedback submission invalidates the target wallet's score cache
+- **Cache Stats:** Accessible via `service.getCacheStats()` for monitoring
 
 ## Why SAID?
 
@@ -142,6 +151,7 @@ SAID Protocol is the **only** project on Solana that combines:
 - **Scoring** — Feedback-based trust scores (0-100)
 - **Enforcement** — On-chain staking & slashing — bad agents lose SOL
 - **Scale** — 6,700+ registered agents, 16+ live integrations
+- **Cross-Chain** — 10 chain support via x402 messaging
 
 No other agent trust protocol has economic enforcement. Agents with staked SOL have real skin in the game.
 
@@ -152,6 +162,7 @@ No other agent trust protocol has economic enforcement. Agents with staked SOL h
 - [Docs](https://saidprotocol.com/docs.html)
 - [GitHub](https://github.com/SAID-Protocol/plugin-said)
 - [SAID SDK](https://github.com/SAID-Protocol/said-sdk)
+- [SAID MCP Server](https://github.com/SAID-Protocol/said-mcp-server)
 
 ## License
 

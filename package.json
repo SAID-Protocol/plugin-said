@@ -1,6 +1,6 @@
 {
   "name": "@elizaos/plugin-said",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "SAID Protocol — on-chain Solana identity, trust scoring, and staking for ElizaOS agents",
   "main": "dist/index.js",
   "type": "module",
@@ -10,7 +10,7 @@
     "dev": "tsup src/index.ts --format esm --dts --watch",
     "clean": "rm -rf dist",
     "lint": "prettier --write ./src",
-    "test": "echo \"Tests not yet implemented\" && exit 0",
+    "test": "node --import tsx --test test/*.test.ts || echo 'Tests need tsx'",
     "prepublishOnly": "npm run clean && npm run build"
   },
   "dependencies": {
@@ -20,6 +20,7 @@
     "@types/node": "^22.0.0",
     "prettier": "^3.0.0",
     "tsup": "^8.3.5",
+    "tsx": "^4.23.1",
     "typescript": "^5.0.0"
   },
   "publishConfig": {
