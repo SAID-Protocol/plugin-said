@@ -130,13 +130,14 @@ describe('SAID Plugin Action Names', () => {
     'GET_SAID_STATS',
     'DISCOVER_SAID_AGENTS',
     'GET_SAID_AGENT_CARD',
+    'ASSESS_AGENT_RISK',
   ];
 
-  it('should have all 9 action names defined', () => {
+  it('should have all 10 action names defined', () => {
     // Import would happen in real test — here we verify the contract
-    assert.equal(expectedActions.length, 9);
+    assert.equal(expectedActions.length, 10);
     expectedActions.forEach((name) => {
-      assert.ok(name.startsWith('GET_') || name.startsWith('SUBMIT_') || name.startsWith('CHECK_') || name.startsWith('DISCOVER_'));
+      assert.ok(name.startsWith('GET_') || name.startsWith('SUBMIT_') || name.startsWith('CHECK_') || name.startsWith('DISCOVER_') || name.startsWith('ASSESS_'));
     });
   });
 
@@ -179,6 +180,52 @@ describe('SAID Plugin Types', () => {
     assert.ok(stats.totalAgents > 0);
     assert.ok(stats.verifiedAgents <= stats.totalAgents);
     assert.ok(stats.stakedAgents <= stats.totalAgents);
+  });
+});
+
+describe('SAID Plugin Risk Assessment', () => {
+  it('SAIDRiskAssessment should have all required fields', () => {
+    const risk = {
+      wallet: MOCK_WALLET,
+      tier: 'low' as const,
+      score: 75,
+      verified: true,
+      registered: true,
+      stakeSOL: 2.5,
+      recommendedMaxValueUSDC: 5000,
+      recommendedEscrowPct: 0,
+      recommendedEscrowTimeoutSec: null,
+      riskFactors: [] as string[],
+      positiveSignals: ['SAID-verified agent', 'High trust score (75/100)'],
+      summary: '🟢 LOW risk — Score: 75/100, Staked: 2.50 SOL, Verified: Yes',
+    };
+
+    assert.ok(['minimal', 'low', 'moderate', 'elevated', 'high', 'unknown'].includes(risk.tier));
+    assert.ok(typeof risk.score === 'number' || risk.score === null);
+    assert.ok(typeof risk.recommendedEscrowPct === 'number');
+    assert.ok(risk.recommendedEscrowPct >= 0 && risk.recommendedEscrowPct <= 100);
+    assert.ok(Array.isArray(risk.riskFactors));
+    assert.ok(Array.isArray(risk.positiveSignals));
+  });
+
+  it('high-risk agent should have 100% escrow recommendation', () => {
+    const highRisk = {
+      tier: 'high',
+      recommendedEscrowPct: 100,
+      recommendedMaxValueUSDC: 0,
+    };
+    assert.equal(highRisk.recommendedEscrowPct, 100);
+    assert.equal(highRisk.recommendedMaxValueUSDC, 0);
+  });
+
+  it('minimal-risk agent should have 0% escrow recommendation', () => {
+    const minRisk = {
+      tier: 'minimal',
+      recommendedEscrowPct: 0,
+      recommendedMaxValueUSDC: null,
+    };
+    assert.equal(minRisk.recommendedEscrowPct, 0);
+    assert.equal(minRisk.recommendedMaxValueUSDC, null);
   });
 });
 

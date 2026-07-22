@@ -10,6 +10,7 @@ import {
   getSAIDStatsAction,
   discoverSAIDAgentsAction,
   getSAIDAgentCardAction,
+  assessSAIDAgentRiskAction,
 } from './actions';
 import { saidIdentityProvider } from './provider';
 
@@ -24,6 +25,7 @@ export {
   getSAIDStatsAction,
   discoverSAIDAgentsAction,
   getSAIDAgentCardAction,
+  assessSAIDAgentRiskAction,
 } from './actions';
 export { saidIdentityProvider } from './provider';
 export type {
@@ -35,6 +37,8 @@ export type {
   SAIDAgent,
   SAIDAgentCard,
   SAIDLeaderboardEntry,
+  SAIDRiskAssessment,
+  SAIDRiskTier,
 } from './service';
 
 /**
@@ -52,6 +56,11 @@ export type {
  * - ERC-8004 agent cards
  * - Identity provider for conversation context
  * - TTL caching with exponential backoff retry
+ * v4.0.0 — Risk assessment + escrow recommendations
+ * - Full risk assessment with tiered recommendations
+ * - Max transaction value guidance
+ * - Escrow percentage and timeout suggestions
+ * - Risk factors and positive signals breakdown
  */
 export const saidPlugin: Plugin = {
   name: 'said',
@@ -68,6 +77,7 @@ export const saidPlugin: Plugin = {
     getSAIDStatsAction,
     discoverSAIDAgentsAction,
     getSAIDAgentCardAction,
+    assessSAIDAgentRiskAction,
   ],
   providers: [saidIdentityProvider],
 };

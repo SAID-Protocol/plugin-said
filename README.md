@@ -4,6 +4,14 @@
 
 Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, submit feedback, verify other agents, view staking status, browse the leaderboard, discover agents cross-chain, and get ERC-8004 agent cards.
 
+## What's New in v4.0
+
+- 🆕 **Risk Assessment Action** — Full risk evaluation with tiered recommendations (minimal/low/moderate/elevated/high)
+- 🆕 **Escrow Recommendations** — Suggested escrow percentage and timeout based on agent trust level
+- 🆕 **Max Transaction Value** — Recommended maximum USDC value for transactions with each agent
+- 🆕 **Risk Factors & Positive Signals** — Detailed breakdown of what drives the risk tier
+- 🔧 **10 Actions** (up from 9) — now with full risk assessment toolkit
+
 ## What's New in v3.0
 
 - 🆕 **Leaderboard Action** — Browse top-ranked SAID agents by trust score
@@ -12,7 +20,7 @@ Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain ident
 - 🆕 **ERC-8004 Agent Cards** — Full agent card with capabilities, chain, scoring
 - 🔧 **TTL Caching** — All read operations cached for 5-10 minutes (3x fewer API calls)
 - 🔧 **Exponential Backoff Retry** — Resilient to transient 5xx/network errors
-- 🔧 **9 Actions** (up from 5) — full trust infrastructure toolkit
+- 🔧 **10 Actions** (up from 5) — full trust infrastructure toolkit
 
 ## Actions
 
@@ -27,6 +35,7 @@ Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain ident
 | `GET_SAID_STATS` | Network statistics | "How big is SAID Protocol?" |
 | `DISCOVER_SAID_AGENTS` | Find agents cross-chain | "Find me some SAID agents" |
 | `GET_SAID_AGENT_CARD` | ERC-8004 agent card | "Get agent card for EK3mP..." |
+| `ASSESS_AGENT_RISK` | Full risk assessment with escrow recommendations | "Should I trust EK3mP?" |
 
 ## Install
 

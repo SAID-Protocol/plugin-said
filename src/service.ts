@@ -196,6 +196,23 @@ export interface SAIDLeaderboardEntry {
   staked: boolean;
 }
 
+export type SAIDRiskTier = 'minimal' | 'low' | 'moderate' | 'elevated' | 'high' | 'unknown';
+
+export interface SAIDRiskAssessment {
+  wallet: string;
+  tier: SAIDRiskTier;
+  score: number | null;
+  verified: boolean;
+  registered: boolean;
+  stakeSOL: number;
+  recommendedMaxValueUSDC: number | null;
+  recommendedEscrowPct: number;
+  recommendedEscrowTimeoutSec: number | null;
+  riskFactors: string[];
+  positiveSignals: string[];
+  summary: string;
+}
+
 // ── Service ────────────────────────────────────────────
 
 export class SAIDService extends Service {
@@ -580,6 +597,127 @@ export class SAIDService extends Service {
       logger.error(`[SAID] Failed to fetch agent card for ${wallet}: ${e}`);
       return null;
     }
+  }
+
+  // ── Risk Assessment (v4.0.0) ─────────────────────────
+
+  async getRiskAssessment(wallet: string): Promise<SAIDRiskAssessment> {
+    const cacheKey = `risk:${wallet}`;
+    const cached = this.cache.get<SAIDRiskAssessment>(cacheKey);
+    if (cached) return cached;
+
+    const [verifyRes, stakeInfo, score] = await Promise.all([
+      fetchWithRetry(`${SAID_API}/api/verify/${wallet}`).then(r => r.ok ? r.json() as Promise<Record<string, unknown>> : null).catch(() => null),
+      this.getStakingInfo(wallet),
+      this.getTrustScore(wallet),
+    ]);
+
+    const agentScore = score?.score ?? null;
+    const verified = (verifyRes?.verified as boolean) ?? false;
+    const registered = (verifyRes?.registered as boolean) ?? false;
+    const stakeSOL = stakeInfo.stakeAmount ?? 0;
+    const riskFactors: string[] = [];
+    const positiveSignals: string[] = [];
+
+    if (!registered) {
+      const unknownResult: SAIDRiskAssessment = {
+        wallet,
+        tier: 'unknown',
+        score: null,
+        verified: false,
+        registered: false,
+        stakeSOL: 0,
+        recommendedMaxValueUSDC: 0,
+        recommendedEscrowPct: 100,
+        recommendedEscrowTimeoutSec: null,
+        riskFactors: ['Agent not registered with SAID Protocol'],
+        positiveSignals: [],
+        summary: '⚠️ Unknown agent — no trust data available. Do not transact without full escrow.',
+      };
+      this.cache.set(cacheKey, unknownResult);
+      return unknownResult;
+    }
+
+    // Collect signals
+    if (verified) positiveSignals.push('SAID-verified agent');
+    else riskFactors.push('Agent not verified');
+
+    if (stakeSOL >= 1.0) positiveSignals.push(`${stakeSOL.toFixed(2)} SOL staked (skin in the game)`);
+    else if (stakeSOL > 0) riskFactors.push(`Low stake (${stakeSOL.toFixed(2)} SOL)`);
+    else riskFactors.push('No stake deposited');
+
+    if (stakeInfo.slashedCount && stakeInfo.slashedCount > 0) {
+      riskFactors.push(`${stakeInfo.slashedCount} slashing event(s)`);
+    }
+
+    if (agentScore !== null) {
+      if (agentScore >= 80) positiveSignals.push(`High trust score (${agentScore}/100)`);
+      else if (agentScore >= 60) positiveSignals.push(`Good trust score (${agentScore}/100)`);
+      else if (agentScore < 40) riskFactors.push(`Low trust score (${agentScore}/100)`);
+    }
+
+    if (score && score.totalFeedback > 5) {
+      positiveSignals.push(`${score.totalFeedback} feedback entries`);
+    }
+
+    // Determine tier and recommendations
+    let tier: SAIDRiskTier;
+    let recommendedMaxValueUSDC: number | null;
+    let recommendedEscrowPct: number;
+    let recommendedEscrowTimeoutSec: number | null;
+
+    const effectiveScore = agentScore ?? 0;
+
+    if (!verified || effectiveScore < 20) {
+      tier = 'high';
+      recommendedMaxValueUSDC = 0;
+      recommendedEscrowPct = 100;
+      recommendedEscrowTimeoutSec = 7 * 24 * 3600;
+    } else if (effectiveScore < 40) {
+      tier = 'elevated';
+      recommendedMaxValueUSDC = 100;
+      recommendedEscrowPct = 100;
+      recommendedEscrowTimeoutSec = 3 * 24 * 3600;
+    } else if (effectiveScore < 60) {
+      tier = 'moderate';
+      recommendedMaxValueUSDC = 1000;
+      recommendedEscrowPct = 50;
+      recommendedEscrowTimeoutSec = 24 * 3600;
+    } else if (effectiveScore < 80) {
+      tier = 'low';
+      recommendedMaxValueUSDC = 5000;
+      recommendedEscrowPct = 0;
+      recommendedEscrowTimeoutSec = null;
+    } else {
+      tier = stakeSOL >= 0.5 ? 'minimal' : 'low';
+      recommendedMaxValueUSDC = stakeSOL >= 0.5 ? null : 5000;
+      recommendedEscrowPct = 0;
+      recommendedEscrowTimeoutSec = null;
+    }
+
+    const tierEmoji = tier === 'minimal' ? '🟢' : tier === 'low' ? '🟢' :
+      tier === 'moderate' ? '🟡' : tier === 'elevated' ? '🟠' :
+      tier === 'high' ? '🔴' : '⚫';
+
+    const summary = `${tierEmoji} ${tier.toUpperCase()} risk — Score: ${agentScore ?? 'N/A'}/100, Staked: ${stakeSOL.toFixed(2)} SOL, Verified: ${verified ? 'Yes' : 'No'}`;
+
+    const result: SAIDRiskAssessment = {
+      wallet,
+      tier,
+      score: agentScore,
+      verified,
+      registered,
+      stakeSOL,
+      recommendedMaxValueUSDC,
+      recommendedEscrowPct,
+      recommendedEscrowTimeoutSec,
+      riskFactors,
+      positiveSignals,
+      summary,
+    };
+
+    this.cache.set(cacheKey, result, 5 * 60 * 1000);
+    return result;
   }
 
   async stop(): Promise<void> {

@@ -520,7 +520,100 @@ export const discoverSAIDAgentsAction: Action = {
   ],
 };
 
-// ── GET_SAID_AGENT_CARD (NEW) ─────────────────────────
+// ── ASSESS_AGENT_RISK (v4.0.0) ──────────────────────────
+
+export const assessSAIDAgentRiskAction: Action = {
+  name: 'ASSESS_AGENT_RISK',
+  similes: ['SAID_RISK', 'RISK_ASSESSMENT', 'CHECK_RISK', 'SHOULD_I_TRUST', 'AGENT_RISK'],
+  description: 'Get a comprehensive risk assessment for any SAID agent before transacting. Includes escrow recommendations and max transaction value.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+    if (!walletMatch) {
+      if (callback) {
+        await callback({
+          text: 'Please provide a valid Solana wallet address to assess.',
+        });
+      }
+      return;
+    }
+
+    const wallet = walletMatch[0];
+    const risk = await service.getRiskAssessment(wallet);
+
+    if (!risk.registered) {
+      if (callback) {
+        await callback({
+          text: [
+            `⚠️ Risk Assessment for \`${wallet}\`:`,
+            ``,
+            `❌ NOT REGISTERED on SAID Protocol`,
+            ``,
+            `Do not transact with this agent without full escrow.`,
+            `No identity, no trust score, no stake.`,
+          ].join('\n'),
+        });
+      }
+      return;
+    }
+
+    const escrowAdvice = risk.recommendedEscrowPct === 0
+      ? 'No escrow required'
+      : `Escrow ${risk.recommendedEscrowPct}%${risk.recommendedEscrowTimeoutSec
+          ? ` for ${Math.round(risk.recommendedEscrowTimeoutSec / 3600)}h`
+          : ''}`;
+
+    const maxvalue = risk.recommendedMaxValueUSDC === null
+      ? 'No limit recommended'
+      : risk.recommendedMaxValueUSDC === 0
+        ? 'Do not transact'
+        : `Max recommended: $${risk.recommendedMaxValueUSDC}`;
+
+    if (callback) {
+      await callback({
+        text: [
+          `${risk.summary}`,
+          ``,
+          `Risk Factors:`,
+          ...risk.riskFactors.map(f => `  ⚠️ ${f}`),
+          ...(risk.riskFactors.length === 0 ? ['  None'] : []),
+          ``,
+          `Positive Signals:`,
+          ...risk.positiveSignals.map(s => `  ✅ ${s}`),
+          ...(risk.positiveSignals.length === 0 ? ['  None'] : []),
+          ``,
+          `Recommendations:`,
+          `  ${escrowAdvice}`,
+          `  ${maxvalue}`,
+          ``,
+          `Profile: https://saidprotocol.com/agents/${wallet}`,
+        ].join('\n'),
+      });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Should I trust EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas?' } },
+      { name: 'agent', content: { text: '🟢 LOW risk — Score: 85/100, Staked: 5.00 SOL, Verified: Yes...' } },
+    ],
+    [
+      { name: 'user', content: { text: 'Risk assessment for 6cQkUCsQHJGJZhnJHYYUic5FUCgd64HChe8APYYDLS4i' } },
+      { name: 'agent', content: { text: '🔴 HIGH risk — Agent not verified, no stake...' } },
+    ],
+  ],
+};
 
 export const getSAIDAgentCardAction: Action = {
   name: 'GET_SAID_AGENT_CARD',
