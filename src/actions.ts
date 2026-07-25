@@ -1,5 +1,6 @@
 import type { Action, IAgentRuntime, Memory, State, HandlerCallback } from '@elizaos/core';
 import { SAIDService } from './service';
+import type { SAIDEnforcementData, SAIDCreditScore, SAIDTrustGateResult } from './service';
 
 // ── GET_SAID_IDENTITY ─────────────────────────────────
 
@@ -675,6 +676,314 @@ export const getSAIDAgentCardAction: Action = {
     [
       { name: 'user', content: { text: 'Get agent card for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
       { name: 'agent', content: { text: 'SAID Agent Card — TradingBot: Wallet: EK3mP45... Verified: ✅ Trust Score: 85/100' } },
+    ],
+  ],
+};
+
+// ── GET_SAID_ENFORCEMENT (v5.0.0) ─────────────────────
+
+export const getSAIDEnforcementAction: Action = {
+  name: 'GET_SAID_ENFORCEMENT',
+  similes: ['SAID_ENFORCEMENT', 'CHECK_ENFORCEMENT', 'AGENT_ENFORCEMENT', 'SLASHING_STATUS'],
+  description: 'Get full on-chain enforcement data for any SAID agent — staking collateral, slashing history, economic security, verification tier, and risk level. This is SAID\'s core differentiator: real economic consequences for agent behavior.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+    if (!walletMatch) {
+      if (callback) {
+        await callback({ text: 'Please provide a valid Solana wallet address to check enforcement status.' });
+      }
+      return;
+    }
+
+    const wallet = walletMatch[0];
+    const enforcement = await service.getEnforcementData(wallet);
+
+    if (!enforcement) {
+      if (callback) {
+        await callback({ text: `Unable to fetch enforcement data for \`${wallet}\`.` });
+      }
+      return;
+    }
+
+    if (!enforcement.registered) {
+      if (callback) {
+        await callback({
+          text: [
+            `Enforcement status for \`${wallet}\`:`,
+            ``,
+            `❌ NOT REGISTERED on SAID Protocol`,
+            `No identity, no stake, no enforcement data available.`,
+            ``,
+            `Profile: https://saidprotocol.com/agents/${wallet}`,
+          ].join('\n'),
+        });
+      }
+      return;
+    }
+
+    const tierEmoji = enforcement.enforcementTier === 'economic' ? '🟢' :
+      enforcement.enforcementTier === 'reputation' ? '🟡' : '⚫';
+
+    const lines = [
+      `SAID Enforcement Report — \`${wallet.slice(0, 8)}...\`:`,
+      ``,
+      `Enforcement Tier: ${tierEmoji} ${enforcement.enforcementTier.toUpperCase()}`,
+      ``,
+      `Identity:`,
+      `  Registered: ✅`,
+      `  Verified: ${enforcement.isVerified ? '✅' : '❌'} (Tier ${enforcement.verificationTier})`,
+      ``,
+      `Economic Backing:`,
+      enforcement.staked
+        ? `  Staked: 🔒 ${enforcement.stakeAmountSol.toFixed(4)} SOL`
+        : `  Staked: 🔓 No stake`,
+      enforcement.economicSecuritySol > 0
+        ? `  Economic Security: ${enforcement.economicSecuritySol.toFixed(4)} SOL at risk`
+        : '',
+      enforcement.stakedAt ? `  Staked Since: ${enforcement.stakedAt.split('T')[0]}` : '',
+      ``,
+      `Slashing Record:`,
+      enforcement.isSlashed
+        ? `  ⚠️ SLASHED ${enforcement.slashCount}x`
+        : `  Clean — 0 slashing events`,
+      enforcement.lastSlashedAt ? `  Last Slashed: ${enforcement.lastSlashedAt.split('T')[0]}` : '',
+      ``,
+      `Risk Level: ${enforcement.riskLevel.toUpperCase()}`,
+    ];
+
+    if (enforcement.riskReasons.length > 0) {
+      lines.push(`Risk Factors:`);
+      for (const reason of enforcement.riskReasons) {
+        lines.push(`  ⚠️ ${reason}`);
+      }
+    }
+
+    lines.push(
+      ``,
+      enforcement.enforcementTier === 'economic'
+        ? 'This agent has real economic skin in the game — stake is slashable if they misbehave.'
+        : enforcement.enforcementTier === 'reputation'
+          ? 'This agent has reputation enforcement but no economic backing.'
+          : 'This agent has no enforcement layer — proceed with caution.',
+      ``,
+      `Profile: https://saidprotocol.com/agents/${wallet}`,
+    );
+
+    if (callback) {
+      await callback({ text: lines.filter(Boolean).join('\n') });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Check enforcement status for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
+      { name: 'agent', content: { text: 'SAID Enforcement Report: Tier: ECONOMIC, Staked: 5.00 SOL, Clean record...' } },
+    ],
+  ],
+};
+
+// ── GET_SAID_CREDIT_SCORE (v5.0.0) ────────────────────
+
+export const getSAIDCreditScoreAction: Action = {
+  name: 'GET_SAID_CREDIT_SCORE',
+  similes: ['SAID_CREDIT', 'SACRS_SCORE', 'AGENT_CREDIT', 'CREDIT_SCORE', 'AGENT_SACRS'],
+  description: 'Get the SACRS (SAID Agent Credit Risk Score) — a FICO-compatible 300-850 credit score for AI agents based on on-chain staking, slashing, reputation, and activity. Includes lending terms.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+    if (!walletMatch) {
+      if (callback) {
+        await callback({ text: 'Please provide a valid Solana wallet address to check its credit score.' });
+      }
+      return;
+    }
+
+    const wallet = walletMatch[0];
+    const credit = await service.getCreditScore(wallet);
+
+    if (!credit) {
+      if (callback) {
+        await callback({ text: `Unable to calculate credit score for \`${wallet}\`.` });
+      }
+      return;
+    }
+
+    const ratingEmoji =
+      credit.sacrsScore >= 750 ? '🟢' :
+      credit.sacrsScore >= 670 ? '🟢' :
+      credit.sacrsScore >= 580 ? '🟡' :
+      credit.sacrsScore >= 500 ? '🟠' : '🔴';
+
+    const lines = [
+      `SACRS Credit Score — \`${wallet.slice(0, 8)}...\`:`,
+      ``,
+      `Score: ${credit.sacrsScore}/850 ${ratingEmoji} ${credit.rating}`,
+      `Probability of Default: ${(credit.probabilityOfDefault * 100).toFixed(1)}%`,
+      ``,
+      `Score Factors:`,
+      `  Reputation: ${credit.factors.reputation}/230 (27%)`,
+      `  Stake: ${credit.factors.stake}/204 (24%)`,
+      `  Slashing Record: ${credit.factors.slashing}/153 (18%)`,
+      `  Verification: ${credit.factors.verification}/128 (15%)`,
+      `  Activity: ${credit.factors.activity}/77 (9%)`,
+      `  Longevity: ${credit.factors.longevity}/60 (7%)`,
+    ];
+
+    if (credit.lendingTerms) {
+      lines.push(
+        ``,
+        `Lending Terms:`,
+        `  Max LTV: ${credit.lendingTerms.maxLtvPct}%`,
+        `  Rate Premium: +${credit.lendingTerms.ratePremiumBps} bps`,
+        `  Collateral Ratio: ${credit.lendingTerms.collateralRatio}%`,
+        `  Max Borrow: $${credit.lendingTerms.maxBorrowUSDC.toLocaleString()} USDC`,
+      );
+    } else if (credit.sacrsScore < 500) {
+      lines.push(``, `⚠️ No lending terms available — credit score too low for DeFi borrowing.`);
+    }
+
+    lines.push(
+      ``,
+      credit.sacrsScore >= 670
+        ? 'This agent qualifies for DeFi lending based on SAID reputation and staking.'
+        : credit.sacrsScore >= 580
+          ? 'This agent has moderate creditworthiness — may qualify for limited DeFi products.'
+          : 'This agent is a high credit risk — recommend full collateralization only.',
+      ``,
+      `Profile: https://saidprotocol.com/agents/${wallet}`,
+    );
+
+    if (callback) {
+      await callback({ text: lines.join('\n') });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'What is the credit score for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas?' } },
+      { name: 'agent', content: { text: 'SACRS Score: 742/850 🟢 Good. Max LTV: 65%, Max Borrow: $10,000...' } },
+    ],
+  ],
+};
+
+// ── SAID_TRUST_GATE (v5.0.0) ──────────────────────────
+
+export const saidTrustGateAction: Action = {
+  name: 'SAID_TRUST_GATE',
+  similes: ['TRUST_GATE', 'SAID_GATE', 'SHOULD_TRANSACT', 'AGENT_GATE', 'TRUST_CHECK'],
+  description: 'Policy-based trust gate for agent commerce. Checks any agent against configurable trust policies (strict/balanced/permissive/x402/defi) and returns allow/review/deny verdict with escrow and spend recommendations.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+    if (!walletMatch) {
+      if (callback) {
+        await callback({ text: 'Please provide a valid Solana wallet address for the trust gate check.' });
+      }
+      return;
+    }
+
+    const wallet = walletMatch[0];
+
+    // Detect policy preset from message
+    const preset = /\bstrict\b/i.test(text) ? 'strict' :
+      /\bpermissive\b/i.test(text) ? 'permissive' :
+      /\bx402\b/i.test(text) ? 'x402' :
+      /\bdefi\b/i.test(text) ? 'defi' :
+      'balanced';
+
+    const gate = await service.trustGate(wallet, preset);
+
+    const verdictEmoji = gate.verdict === 'allow' ? '✅' : gate.verdict === 'review' ? '🟡' : '🔴';
+
+    const lines = [
+      `SAID Trust Gate — ${preset.toUpperCase()} policy`,
+      ``,
+      `Verdict: ${verdictEmoji} ${gate.verdict.toUpperCase()}`,
+      `Agent: \`${wallet.slice(0, 8)}...\``,
+      ``,
+      `Details:`,
+      `  Score: ${gate.score ?? 'N/A'}/100`,
+      `  Enforcement Tier: ${gate.enforcementTier}`,
+      `  Staked: ${gate.stakeSol.toFixed(2)} SOL`,
+      `  Slashed: ${gate.slashCount}x`,
+      `  Verified: ${gate.verified ? 'Yes' : 'No'}`,
+      `  Reason: ${gate.reason}`,
+      ``,
+      `Recommendations:`,
+      gate.recommendations.escrowPct === 0
+        ? `  Escrow: None required`
+        : `  Escrow: ${gate.recommendations.escrowPct}%`,
+      gate.recommendations.maxTxUSDC === null
+        ? `  Max Transaction: No limit`
+        : gate.recommendations.maxTxUSDC === 0
+          ? `  Max Transaction: BLOCKED`
+          : `  Max Transaction: $${gate.recommendations.maxTxUSDC.toLocaleString()}`,
+      gate.recommendations.spendCapDailyUSDC === null
+        ? `  Daily Spend Cap: No limit`
+        : gate.recommendations.spendCapDailyUSDC === 0
+          ? `  Daily Spend Cap: BLOCKED`
+          : `  Daily Spend Cap: $${gate.recommendations.spendCapDailyUSDC.toLocaleString()}`,
+      ``,
+      gate.verdict === 'allow'
+        ? '✅ This agent is cleared for transactions under the selected policy.'
+        : gate.verdict === 'review'
+          ? '🟡 Proceed with caution — use escrow and monitor closely.'
+          : '🔴 Do not transact with this agent.',
+      ``,
+      `Profile: https://saidprotocol.com/agents/${wallet}`,
+    ];
+
+    if (callback) {
+      await callback({ text: lines.join('\n') });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Should I transact with EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas?' } },
+      { name: 'agent', content: { text: '✅ ALLOW — Score: 85/100, Staked: 5.00 SOL, Cleared for transactions...' } },
+    ],
+    [
+      { name: 'user', content: { text: 'Strict trust check on 6cQkUCsQHJGJZhnJHYYUic5FUCgd64HChe8APYYDLS4i' } },
+      { name: 'agent', content: { text: '🔴 DENY — Agent not verified, score below strict minimum...' } },
+    ],
+    [
+      { name: 'user', content: { text: 'DeFi trust gate for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
+      { name: 'agent', content: { text: '✅ ALLOW — Meets DeFi policy (min 2 SOL stake, verified, no slashing)...' } },
     ],
   ],
 };

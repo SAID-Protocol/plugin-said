@@ -6,14 +6,13 @@ import { SAIDService } from './service';
  *
  * Injects the agent's SAID identity context into every conversation,
  * so the agent always knows its on-chain wallet, profile URL, and
- * verification status without needing to call an action.
+ * enforcement status without needing to call an action.
  *
- * Also provides network context so the agent can speak intelligently
- * about SAID Protocol when asked.
+ * v5.0.0 — Now includes enforcement tier, staking status, and economic context
  */
 export const saidIdentityProvider: Provider = {
   name: 'said_identity',
-  description: 'SAID Protocol on-chain identity + network context',
+  description: 'SAID Protocol on-chain identity, enforcement status, and network context',
   get: async (
     runtime: IAgentRuntime,
     _message: Memory,
@@ -32,13 +31,20 @@ export const saidIdentityProvider: Provider = {
       `Verified: ${identity.verified ? 'Yes' : 'No'}`,
       'Network: Solana Mainnet',
       '',
-      'I am registered on SAID Protocol — an on-chain identity and trust system for AI agents on Solana.',
+      'I am registered on SAID Protocol — the enforcement layer for AI agent commerce on Solana.',
       identity.verified
         ? 'My identity is cryptographically verified on-chain.'
         : 'My identity is pending on-chain verification.',
       '',
-      'I can check trust scores, verify agents, browse the leaderboard, discover other agents, and submit feedback.',
-      'SAID has staking/slashing — agents with staked SOL have real economic skin in the game.',
+      'I can check trust scores, verify agents, browse the leaderboard, discover other agents, submit feedback,',
+      'assess risk, check enforcement status (staking/slashing), get SACRS credit scores, and run trust gate checks.',
+      '',
+      'SAID enforcement features:',
+      '• Staking — agents lock SOL as economic backing (slashable if they misbehave)',
+      '• Slashing — bad actors lose staked SOL (verifiable on-chain)',
+      '• SACRS Credit Score — FICO-compatible 300-850 for DeFi lending',
+      '• Trust Gate — policy-based allow/deny/review for agent commerce',
+      '• 5 policy presets: strict, balanced, permissive, x402, defi',
     ];
 
     return {

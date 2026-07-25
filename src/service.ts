@@ -155,6 +155,67 @@ export interface SAIDStakingInfo {
   slashedCount?: number;
 }
 
+export interface SAIDEnforcementData {
+  wallet: string;
+  registered: boolean;
+  staked: boolean;
+  stakeAmountSol: number;
+  stakeAmountLamports: number;
+  stakedAt: string | null;
+  cooldownUntil: string | null;
+  unstakeRequested: boolean;
+  isSlashed: boolean;
+  slashCount: number;
+  lastSlashedAt: string | null;
+  isVerified: boolean;
+  verificationTier: number;
+  enforcementTier: string;
+  economicSecuritySol: number;
+  riskLevel: string;
+  riskReasons: string[];
+  agentPda?: string;
+  stakePda?: string;
+}
+
+export interface SAIDCreditScore {
+  wallet: string;
+  sacrsScore: number;
+  rating: string;
+  probabilityOfDefault: number;
+  factors: {
+    reputation: number;
+    stake: number;
+    slashing: number;
+    verification: number;
+    activity: number;
+    longevity: number;
+  };
+  lendingTerms?: {
+    maxLtvPct: number;
+    ratePremiumBps: number;
+    collateralRatio: number;
+    maxBorrowUSDC: number;
+  };
+}
+
+export type SAIDTrustVerdict = 'allow' | 'review' | 'deny';
+
+export interface SAIDTrustGateResult {
+  wallet: string;
+  verdict: SAIDTrustVerdict;
+  reason: string;
+  score: number | null;
+  enforcementTier: string;
+  stakeSol: number;
+  slashCount: number;
+  verified: boolean;
+  recommendations: {
+    escrowPct: number;
+    maxTxUSDC: number | null;
+    spendCapDailyUSDC: number | null;
+  };
+}
+
 export interface SAIDNetworkStats {
   totalAgents: number;
   verifiedAgents: number;
@@ -414,7 +475,7 @@ export class SAIDService extends Service {
     }
   }
 
-  // ── Staking Info ───────────────────────────────────
+  // ── Staking Info (via enforcement endpoint) ────────
 
   async getStakingInfo(wallet: string): Promise<SAIDStakingInfo> {
     const cacheKey = `stake:${wallet}`;
@@ -422,17 +483,18 @@ export class SAIDService extends Service {
     if (cached) return cached;
 
     try {
-      const res = await fetchWithRetry(`${SAID_API}/api/staking/${wallet}`);
+      // Use enforcement endpoint (staking/ endpoint doesn't exist)
+      const res = await fetchWithRetry(`${SAID_API}/api/enforcement/${wallet}`);
       if (!res.ok) {
         return { wallet, isStaked: false };
       }
       const data = (await res.json()) as Record<string, unknown>;
       const result: SAIDStakingInfo = {
         wallet,
-        isStaked: (data.isStaked as boolean) ?? (data.staked as boolean) ?? false,
-        stakeAmount: data.stakeAmount as number | undefined,
-        status: data.status as string | undefined,
-        slashedCount: data.slashedCount as number | undefined,
+        isStaked: (data.staked as boolean) ?? false,
+        stakeAmount: data.stakeAmountSol as number | undefined,
+        status: data.staked ? 'active' : 'none',
+        slashedCount: data.slashCount as number | undefined,
       };
       this.cache.set(cacheKey, result);
       return result;
@@ -440,6 +502,229 @@ export class SAIDService extends Service {
       logger.error(`[SAID] Failed to fetch staking info for ${wallet}: ${e}`);
       return { wallet, isStaked: false };
     }
+  }
+
+  // ── Enforcement Data (v5.0.0) ──────────────────────
+
+  async getEnforcementData(wallet: string): Promise<SAIDEnforcementData | null> {
+    const cacheKey = `enforcement:${wallet}`;
+    const cached = this.cache.get<SAIDEnforcementData>(cacheKey);
+    if (cached) return cached;
+
+    try {
+      const res = await fetchWithRetry(`${SAID_API}/api/enforcement/${wallet}`);
+      if (!res.ok) {
+        if (res.status === 404) return null;
+        throw new Error(`API returned ${res.status}`);
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      const result: SAIDEnforcementData = {
+        wallet,
+        registered: (data.registered as boolean) ?? false,
+        staked: (data.staked as boolean) ?? false,
+        stakeAmountSol: (data.stakeAmountSol as number) ?? 0,
+        stakeAmountLamports: (data.stakeAmountLamports as number) ?? 0,
+        stakedAt: (data.stakedAt as string) ?? null,
+        cooldownUntil: (data.cooldownUntil as string) ?? null,
+        unstakeRequested: (data.unstakeRequested as boolean) ?? false,
+        isSlashed: (data.isSlashed as boolean) ?? false,
+        slashCount: (data.slashCount as number) ?? 0,
+        lastSlashedAt: (data.lastSlashedAt as string) ?? null,
+        isVerified: (data.isVerified as boolean) ?? false,
+        verificationTier: (data.verificationTier as number) ?? 0,
+        enforcementTier: (data.enforcementTier as string) ?? 'none',
+        economicSecuritySol: (data.economicSecuritySol as number) ?? 0,
+        riskLevel: (data.riskLevel as string) ?? 'unknown',
+        riskReasons: (data.riskReasons as string[]) ?? [],
+        agentPda: data.agentPda as string | undefined,
+        stakePda: data.stakePda as string | undefined,
+      };
+      this.cache.set(cacheKey, result);
+      return result;
+    } catch (e) {
+      logger.error(`[SAID] Failed to fetch enforcement data for ${wallet}: ${e}`);
+      return null;
+    }
+  }
+
+  // ── Credit Score SACRS (v5.0.0) ─────────────────────
+
+  async getCreditScore(wallet: string): Promise<SAIDCreditScore | null> {
+    const cacheKey = `credit:${wallet}`;
+    const cached = this.cache.get<SAIDCreditScore>(cacheKey);
+    if (cached) return cached;
+
+    try {
+      // Fetch enforcement + score data in parallel
+      const [enforcement, score] = await Promise.all([
+        this.getEnforcementData(wallet),
+        this.getTrustScore(wallet),
+      ]);
+
+      if (!enforcement && !score) return null;
+
+      // Calculate SACRS (SAID Agent Credit Risk Score) — FICO-compatible 300-850
+      const reputationScore = score?.score ?? 50; // 0-100 → weight
+      const stakeSol = enforcement?.stakeAmountSol ?? 0;
+      const slashCount = enforcement?.slashCount ?? 0;
+      const verified = enforcement?.isVerified ?? false;
+      const totalFeedback = score?.totalFeedback ?? 0;
+
+      // 6-factor model (simplified from SDK's full implementation)
+      const reputationFactor = Math.min(reputationScore / 100, 1) * 230; // 27% max
+      const stakeFactor = Math.min(stakeSol / 10, 1) * 204; // 24% max
+      const slashingFactor = slashCount === 0 ? 153 : Math.max(0, 153 - slashCount * 30); // 18% max
+      const verificationFactor = verified ? 128 : 0; // 15% max
+      const activityFactor = Math.min(totalFeedback / 50, 1) * 77; // 9% max
+      const longevityFactor = 60; // 7% base (unknown age)
+
+      let sacrs = Math.round(
+        300 + reputationFactor + stakeFactor + slashingFactor + verificationFactor + activityFactor + longevityFactor
+      );
+      sacrs = Math.max(300, Math.min(850, sacrs));
+
+      const rating =
+        sacrs >= 750 ? 'Excellent' :
+        sacrs >= 670 ? 'Good' :
+        sacrs >= 580 ? 'Fair' :
+        sacrs >= 500 ? 'Poor' : 'Deep Subprime';
+
+      // Simple probability of default model
+      const pd = Math.max(0.01, Math.min(0.95, 1 - (sacrs - 300) / 550 * 0.9));
+
+      // Lending terms based on SACRS
+      const maxLtvPct = sacrs >= 750 ? 80 : sacrs >= 670 ? 65 : sacrs >= 580 ? 45 : sacrs >= 500 ? 25 : 0;
+      const ratePremiumBps = sacrs >= 750 ? 50 : sacrs >= 670 ? 150 : sacrs >= 580 ? 350 : sacrs >= 500 ? 600 : 1000;
+      const collateralRatio = maxLtvPct > 0 ? Math.ceil((100 / maxLtvPct) * 100) : 0;
+      const maxBorrowUSDC = sacrs >= 750 ? 50000 : sacrs >= 670 ? 10000 : sacrs >= 580 ? 2500 : sacrs >= 500 ? 500 : 0;
+
+      const result: SAIDCreditScore = {
+        wallet,
+        sacrsScore: sacrs,
+        rating,
+        probabilityOfDefault: Math.round(pd * 100) / 100,
+        factors: {
+          reputation: Math.round(reputationFactor),
+          stake: Math.round(stakeFactor),
+          slashing: Math.round(slashingFactor),
+          verification: Math.round(verificationFactor),
+          activity: Math.round(activityFactor),
+          longevity: Math.round(longevityFactor),
+        },
+        lendingTerms: maxBorrowUSDC > 0 ? {
+          maxLtvPct,
+          ratePremiumBps,
+          collateralRatio,
+          maxBorrowUSDC,
+        } : undefined,
+      };
+
+      this.cache.set(cacheKey, result, 10 * 60 * 1000);
+      return result;
+    } catch (e) {
+      logger.error(`[SAID] Failed to calculate credit score for ${wallet}: ${e}`);
+      return null;
+    }
+  }
+
+  // ── Trust Gate / Policy Decision (v5.0.0) ──────────
+
+  async trustGate(
+    wallet: string,
+    preset: 'strict' | 'balanced' | 'permissive' | 'x402' | 'defi' = 'balanced',
+  ): Promise<SAIDTrustGateResult> {
+    const cacheKey = `gate:${preset}:${wallet}`;
+    const cached = this.cache.get<SAIDTrustGateResult>(cacheKey);
+    if (cached) return cached;
+
+    const [enforcement, score] = await Promise.all([
+      this.getEnforcementData(wallet),
+      this.getTrustScore(wallet),
+    ]);
+
+    const agentScore = score?.score ?? null;
+    const stakeSol = enforcement?.stakeAmountSol ?? 0;
+    const slashCount = enforcement?.slashCount ?? 0;
+    const verified = enforcement?.isVerified ?? false;
+    const registered = enforcement?.registered ?? false;
+    const enforcementTier = enforcement?.enforcementTier ?? 'none';
+
+    // Policy thresholds per preset
+    const policies = {
+      strict: { minScore: 70, requireVerified: true, minStake: 1.0, maxSlash: 0 },
+      balanced: { minScore: 50, requireVerified: false, minStake: 0, maxSlash: 2 },
+      permissive: { minScore: 20, requireVerified: false, minStake: 0, maxSlash: 5 },
+      x402: { minScore: 40, requireVerified: false, minStake: 0.1, maxSlash: 3 },
+      defi: { minScore: 65, requireVerified: true, minStake: 2.0, maxSlash: 0 },
+    };
+
+    const policy = policies[preset];
+    const reasons: string[] = [];
+
+    let verdict: SAIDTrustVerdict = 'allow';
+
+    if (!registered) {
+      verdict = 'deny';
+      reasons.push('Agent not registered on SAID Protocol');
+    } else if (slashCount > policy.maxSlash) {
+      verdict = 'deny';
+      reasons.push(`Slashed ${slashCount}x (max ${policy.maxSlash} for ${preset})`);
+    } else if (policy.requireVerified && !verified) {
+      verdict = 'review';
+      reasons.push('Verification required but not verified');
+    } else if (agentScore !== null && agentScore < policy.minScore) {
+      verdict = 'review';
+      reasons.push(`Score ${agentScore} below ${preset} minimum ${policy.minScore}`);
+    } else if (stakeSol < policy.minStake) {
+      verdict = 'review';
+      reasons.push(`Stake ${stakeSol.toFixed(2)} SOL below ${preset} minimum ${policy.minStake} SOL`);
+    }
+
+    // Escrow + spend recommendations based on tier
+    const escrowPct =
+      verdict === 'deny' ? 100 :
+      stakeSol >= 5 && agentScore && agentScore >= 80 ? 0 :
+      stakeSol >= 1 && agentScore && agentScore >= 60 ? 5 :
+      verified && agentScore && agentScore >= 50 ? 10 :
+      agentScore && agentScore >= 40 ? 20 :
+      30;
+
+    const maxTxUSDC =
+      verdict === 'deny' ? 0 :
+      stakeSol >= 5 ? null :
+      stakeSol >= 1 ? 10000 :
+      verified ? 1000 :
+      100;
+
+    const spendCapDailyUSDC =
+      verdict === 'deny' ? 0 :
+      stakeSol >= 5 ? null :
+      stakeSol >= 1 ? 25000 :
+      verified ? 5000 :
+      500;
+
+    if (verdict === 'allow' && reasons.length === 0) {
+      reasons.push(`Meets ${preset} policy requirements`);
+    }
+
+    const result: SAIDTrustGateResult = {
+      wallet,
+      verdict,
+      reason: reasons.join('; '),
+      score: agentScore,
+      enforcementTier,
+      stakeSol,
+      slashCount,
+      verified,
+      recommendations: {
+        escrowPct,
+        maxTxUSDC,
+        spendCapDailyUSDC,
+      },
+    };
+
+    this.cache.set(cacheKey, result, 5 * 60 * 1000);
+    return result;
   }
 
   // ── Leaderboard ────────────────────────────────────
@@ -606,16 +891,16 @@ export class SAIDService extends Service {
     const cached = this.cache.get<SAIDRiskAssessment>(cacheKey);
     if (cached) return cached;
 
-    const [verifyRes, stakeInfo, score] = await Promise.all([
-      fetchWithRetry(`${SAID_API}/api/verify/${wallet}`).then(r => r.ok ? r.json() as Promise<Record<string, unknown>> : null).catch(() => null),
-      this.getStakingInfo(wallet),
+    const [enforcement, score] = await Promise.all([
+      this.getEnforcementData(wallet),
       this.getTrustScore(wallet),
     ]);
 
     const agentScore = score?.score ?? null;
-    const verified = (verifyRes?.verified as boolean) ?? false;
-    const registered = (verifyRes?.registered as boolean) ?? false;
-    const stakeSOL = stakeInfo.stakeAmount ?? 0;
+    const verified = enforcement?.isVerified ?? false;
+    const registered = enforcement?.registered ?? false;
+    const stakeSOL = enforcement?.stakeAmountSol ?? 0;
+    const slashCount = enforcement?.slashCount ?? 0;
     const riskFactors: string[] = [];
     const positiveSignals: string[] = [];
 
@@ -646,8 +931,8 @@ export class SAIDService extends Service {
     else if (stakeSOL > 0) riskFactors.push(`Low stake (${stakeSOL.toFixed(2)} SOL)`);
     else riskFactors.push('No stake deposited');
 
-    if (stakeInfo.slashedCount && stakeInfo.slashedCount > 0) {
-      riskFactors.push(`${stakeInfo.slashedCount} slashing event(s)`);
+    if (slashCount > 0) {
+      riskFactors.push(`${slashCount} slashing event(s)`);
     }
 
     if (agentScore !== null) {

@@ -11,6 +11,9 @@ import {
   discoverSAIDAgentsAction,
   getSAIDAgentCardAction,
   assessSAIDAgentRiskAction,
+  getSAIDEnforcementAction,
+  getSAIDCreditScoreAction,
+  saidTrustGateAction,
 } from './actions';
 import { saidIdentityProvider } from './provider';
 
@@ -26,6 +29,9 @@ export {
   discoverSAIDAgentsAction,
   getSAIDAgentCardAction,
   assessSAIDAgentRiskAction,
+  getSAIDEnforcementAction,
+  getSAIDCreditScoreAction,
+  saidTrustGateAction,
 } from './actions';
 export { saidIdentityProvider } from './provider';
 export type {
@@ -33,6 +39,10 @@ export type {
   SAIDTrustScore,
   SAIDVerificationStatus,
   SAIDStakingInfo,
+  SAIDEnforcementData,
+  SAIDCreditScore,
+  SAIDTrustGateResult,
+  SAIDTrustVerdict,
   SAIDNetworkStats,
   SAIDAgent,
   SAIDAgentCard,
@@ -44,28 +54,23 @@ export type {
 /**
  * SAID Protocol Plugin for ElizaOS
  *
- * v3.0.0 — Complete trust infrastructure + agent discovery
- * - Auto-registers every agent with a free on-chain identity
- * - Query trust scores for any SAID agent
- * - Submit feedback after interactions
- * - Check on-chain verification badges
- * - View staking/slashing status
- * - Browse agent leaderboard
- * - Network-wide stats
- * - Cross-chain agent discovery
- * - ERC-8004 agent cards
- * - Identity provider for conversation context
- * - TTL caching with exponential backoff retry
+ * v5.0.0 — Enforcement-native trust toolkit
+ * - NEW: Enforcement data action (staking collateral, slashing history, economic security)
+ * - NEW: SACRS Credit Score action (FICO-compatible 300-850 for DeFi lending)
+ * - NEW: Trust Gate action (policy-based allow/deny/review with 5 presets)
+ * - FIXED: Staking endpoint now correctly calls /api/enforcement/ (was /api/staking/ which 404s)
+ * - FIXED: Risk assessment now uses enforcement data instead of dead staking endpoint
+ * - Upgraded provider with enforcement context
+ *
  * v4.0.0 — Risk assessment + escrow recommendations
- * - Full risk assessment with tiered recommendations
- * - Max transaction value guidance
- * - Escrow percentage and timeout suggestions
- * - Risk factors and positive signals breakdown
+ * v3.0.0 — Agent discovery, leaderboard, stats, caching
+ * v2.0.0 — Trust scoring, feedback, staking actions
+ * v1.0.0 — Initial release
  */
 export const saidPlugin: Plugin = {
   name: 'said',
   description:
-    'SAID Protocol — on-chain Solana identity, trust scoring, verification, staking, agent discovery, and network stats for ElizaOS agents',
+    'SAID Protocol — on-chain enforcement layer for AI agent commerce on Solana. Identity, trust scoring, staking/slashing, credit scores, trust gates, and agent discovery for ElizaOS agents.',
   services: [SAIDService],
   actions: [
     getSAIDIdentityAction,
@@ -78,6 +83,9 @@ export const saidPlugin: Plugin = {
     discoverSAIDAgentsAction,
     getSAIDAgentCardAction,
     assessSAIDAgentRiskAction,
+    getSAIDEnforcementAction,
+    getSAIDCreditScoreAction,
+    saidTrustGateAction,
   ],
   providers: [saidIdentityProvider],
 };

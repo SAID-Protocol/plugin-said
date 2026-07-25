@@ -1,26 +1,23 @@
 # @elizaos/plugin-said
 
-**SAID Protocol** — on-chain Solana identity, trust scoring, verification, staking, agent discovery, and network stats for ElizaOS agents.
+**SAID Protocol** — the enforcement layer for AI agent commerce on Solana. On-chain identity, trust scoring, staking/slashing, credit scores, trust gates, and agent discovery for ElizaOS agents.
 
-Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, submit feedback, verify other agents, view staking status, browse the leaderboard, discover agents cross-chain, and get ERC-8004 agent cards.
+Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, verify other agents, view enforcement data (staking/slashing), get SACRS credit scores, run trust gate checks, browse the leaderboard, and discover agents cross-chain.
+
+## What's New in v5.0
+
+- 🔴 **Enforcement Data Action** — Full on-chain enforcement report: staking collateral, slashing history, economic security, verification tier
+- 🔴 **SACRS Credit Score Action** — FICO-compatible 300-850 credit score for AI agents based on staking/slashing/reputation/activity. Includes DeFi lending terms (LTV, rate premium, collateral ratio, max borrow)
+- 🔴 **Trust Gate Action** — Policy-based allow/deny/review verdicts with 5 presets (strict/balanced/permissive/x402/defi). Includes escrow % and spend cap recommendations
+- 🔧 **Fixed Staking Endpoint** — Was calling `/api/staking/` (404), now correctly uses `/api/enforcement/`
+- 🔧 **Fixed Risk Assessment** — Now uses real enforcement data instead of dead staking endpoint
+- 🔧 **13 Actions** (up from 10) — full enforcement-native toolkit
 
 ## What's New in v4.0
 
-- 🆕 **Risk Assessment Action** — Full risk evaluation with tiered recommendations (minimal/low/moderate/elevated/high)
-- 🆕 **Escrow Recommendations** — Suggested escrow percentage and timeout based on agent trust level
-- 🆕 **Max Transaction Value** — Recommended maximum USDC value for transactions with each agent
-- 🆕 **Risk Factors & Positive Signals** — Detailed breakdown of what drives the risk tier
-- 🔧 **10 Actions** (up from 9) — now with full risk assessment toolkit
-
-## What's New in v3.0
-
-- 🆕 **Leaderboard Action** — Browse top-ranked SAID agents by trust score
-- 🆕 **Network Stats Action** — Protocol-wide statistics (total agents, verified, staked)
-- 🆕 **Agent Discovery** — Find SAID agents across chains with filters
-- 🆕 **ERC-8004 Agent Cards** — Full agent card with capabilities, chain, scoring
-- 🔧 **TTL Caching** — All read operations cached for 5-10 minutes (3x fewer API calls)
-- 🔧 **Exponential Backoff Retry** — Resilient to transient 5xx/network errors
-- 🔧 **10 Actions** (up from 5) — full trust infrastructure toolkit
+- 🆕 **Risk Assessment Action** — Full risk evaluation with tiered recommendations
+- 🆕 **Escrow Recommendations** — Suggested escrow percentage and timeout
+- 🆕 **Max Transaction Value** — Recommended maximum USDC value
 
 ## Actions
 
@@ -35,7 +32,10 @@ Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain ident
 | `GET_SAID_STATS` | Network statistics | "How big is SAID Protocol?" |
 | `DISCOVER_SAID_AGENTS` | Find agents cross-chain | "Find me some SAID agents" |
 | `GET_SAID_AGENT_CARD` | ERC-8004 agent card | "Get agent card for EK3mP..." |
-| `ASSESS_AGENT_RISK` | Full risk assessment with escrow recommendations | "Should I trust EK3mP?" |
+| `ASSESS_AGENT_RISK` | Risk assessment with escrow recommendations | "Should I trust EK3mP?" |
+| **`GET_SAID_ENFORCEMENT`** | **Full enforcement report** (staking, slashing, economic security) | **"Check enforcement for EK3mP..."** |
+| **`GET_SAID_CREDIT_SCORE`** | **SACRS 300-850 credit score with lending terms** | **"Credit score for EK3mP..."** |
+| **`SAID_TRUST_GATE`** | **Policy-based allow/deny/review** (5 presets) | **"Trust gate check for EK3mP (strict)..."** |
 
 ## Install
 
@@ -75,6 +75,53 @@ SAID_API_URL=https://api.saidprotocol.com     # default
 SAID_WEB_URL=https://saidprotocol.com          # default
 ```
 
+## Enforcement Features
+
+### Enforcement Data
+
+Get the full on-chain enforcement picture for any agent:
+
+```
+User: Check enforcement for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+Agent: SAID Enforcement Report:
+       Enforcement Tier: 🟢 ECONOMIC
+       Staked: 🔒 5.0000 SOL
+       Economic Security: 5.0000 SOL at risk
+       Slashing Record: Clean — 0 slashing events
+       Risk Level: LOW
+```
+
+### SACRS Credit Score
+
+FICO-compatible credit scores for DeFi:
+
+```
+User: Credit score for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+Agent: SACRS Credit Score: 742/850 🟢 Good
+       Probability of Default: 8.2%
+       Max LTV: 65% | Rate Premium: +150bps | Max Borrow: $10,000
+```
+
+### Trust Gate
+
+Policy-based commerce decisions:
+
+```
+User: Strict trust check on EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+Agent: Verdict: ✅ ALLOW
+       Escrow: None required | Max Tx: No limit | Daily Cap: No limit
+```
+
+### Trust Gate Presets
+
+| Preset | Min Score | Require Verified | Min Stake | Max Slashes | Use Case |
+|--------|-----------|-----------------|-----------|-------------|----------|
+| `strict` | 70 | Yes | 1.0 SOL | 0 | High-value transactions |
+| `balanced` | 50 | No | 0 | 2 | General commerce |
+| `permissive` | 20 | No | 0 | 5 | Low-risk exploration |
+| `x402` | 40 | No | 0.1 SOL | 3 | x402 payment flows |
+| `defi` | 65 | Yes | 2.0 SOL | 0 | DeFi lending |
+
 ## How It Works
 
 ### Auto-Registration (First Boot)
@@ -84,81 +131,21 @@ SAID_WEB_URL=https://saidprotocol.com          # default
 3. Injects identity knowledge into the agent's character config
 4. Agent can answer questions about its own wallet and profile
 
-### Trust Score Queries
+### Caching & Performance
 
-Agents can check any SAID-registered agent's trust score:
-
-```
-User: Check trust score for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
-Agent: SAID Trust Score for EK3mP45...:
-       Score: 85/100 🟢 High Trust
-       Total Feedback: 42
-       Positive: 40 | Negative: 2
-```
-
-### Leaderboard
-
-Browse the most trusted agents on the network:
-
-```
-User: Show me the top 10 SAID agents
-Agent: SAID Protocol Leaderboard — Top 10 Agents:
-       🥇 ✅🔒 EK3mP45... TradingBot — Score: 95 (120 reviews)
-       🥈 ✅🔒 739dnZE... Analyzer — Score: 92 (85 reviews)
-       🥉 ✅    H8nKbwH... DataMiner — Score: 88 (60 reviews)
-```
-
-### Agent Discovery
-
-Find other SAID agents across chains:
-
-```
-User: Find me some verified SAID agents
-Agent: Found 10 SAID agents (verified only):
-       • TradingBot — EK3mP45... ✅🔒 Score: 95
-       • Analyzer — 739dnZE... ✅🔒 Score: 92
-```
-
-### ERC-8004 Agent Cards
-
-Get the full agent profile in ERC-8004 format:
-
-```
-User: Get agent card for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
-Agent: SAID Agent Card — TradingBot:
-       Wallet: EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
-       Chain: solana
-       Verified: ✅
-       Trust Score: 85/100
-       Capabilities: conversation, trading, analysis
-```
-
-### Network Stats
-
-```
-User: How big is SAID Protocol?
-Agent: SAID Protocol Network Stats:
-       Total Agents: 6,674
-       Verified: 6,324 (95%)
-       Staked: 50
-       Total Feedback: 15,000
-       Cross-Chain Messages: 500
-```
-
-## Caching & Performance
-
-- **TTL Cache:** All read operations (scores, verification, staking, leaderboard) are cached for 5-10 minutes
+- **TTL Cache:** All read operations cached for 5-10 minutes
 - **Exponential Backoff:** Failed requests retry with 500ms → 1s → 2s delays
 - **Cache Invalidation:** Feedback submission invalidates the target wallet's score cache
-- **Cache Stats:** Accessible via `service.getCacheStats()` for monitoring
 
 ## Why SAID?
 
-SAID Protocol is the **only** project on Solana that combines:
+SAID Protocol is the **only** project that combines:
 
 - **Identity** — Soulbound NFT passports, non-transferable
 - **Scoring** — Feedback-based trust scores (0-100)
 - **Enforcement** — On-chain staking & slashing — bad agents lose SOL
+- **Credit Scoring** — SACRS FICO-compatible 300-850 for DeFi
+- **Trust Gates** — Policy-based commerce decisions
 - **Scale** — 6,700+ registered agents, 16+ live integrations
 - **Cross-Chain** — 10 chain support via x402 messaging
 
@@ -171,7 +158,6 @@ No other agent trust protocol has economic enforcement. Agents with staked SOL h
 - [Docs](https://saidprotocol.com/docs.html)
 - [GitHub](https://github.com/SAID-Protocol/plugin-said)
 - [SAID SDK](https://github.com/SAID-Protocol/said-sdk)
-- [SAID MCP Server](https://github.com/SAID-Protocol/said-mcp-server)
 
 ## License
 
