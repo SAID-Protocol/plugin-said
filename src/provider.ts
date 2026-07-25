@@ -8,7 +8,7 @@ import { SAIDService } from './service';
  * so the agent always knows its on-chain wallet, profile URL, and
  * enforcement status without needing to call an action.
  *
- * v5.0.0 — Now includes enforcement tier, staking status, and economic context
+ * v6.0.0 — Now includes SATI registry awareness, unified trust context, and batch capabilities
  */
 export const saidIdentityProvider: Provider = {
   name: 'said_identity',
@@ -37,7 +37,8 @@ export const saidIdentityProvider: Provider = {
         : 'My identity is pending on-chain verification.',
       '',
       'I can check trust scores, verify agents, browse the leaderboard, discover other agents, submit feedback,',
-      'assess risk, check enforcement status (staking/slashing), get SACRS credit scores, and run trust gate checks.',
+      'assess risk, check enforcement status (staking/slashing), get SACRS credit scores, run trust gate checks,',
+      'and perform unified trust checks across SAID + SATI registries.',
       '',
       'SAID enforcement features:',
       '• Staking — agents lock SOL as economic backing (slashable if they misbehave)',
@@ -45,6 +46,13 @@ export const saidIdentityProvider: Provider = {
       '• SACRS Credit Score — FICO-compatible 300-850 for DeFi lending',
       '• Trust Gate — policy-based allow/deny/review for agent commerce',
       '• 5 policy presets: strict, balanced, permissive, x402, defi',
+      '• Batch trust gate — check multiple agents at once (concurrency=5)',
+      '',
+      'SATI integration (v6):',
+      '• SATI is the Solana Foundation official agent registry (Token-2022 NFTs)',
+      '• Unified Trust combines SAID enforcement + SATI registry data',
+      '• Dual-registered agents (SAID + SATI) have stronger trust signals',
+      '• ZK-compressed feedback from SATI enriches reputation data',
     ];
 
     return {

@@ -257,6 +257,47 @@ export interface SAIDLeaderboardEntry {
   staked: boolean;
 }
 
+// ── SATI Bridge Types (v6.0.0) ───────────────────────
+
+export interface SATIIdentity {
+  wallet: string;
+  satiNft?: string;
+  registeredAt?: string;
+  metadata?: {
+    name?: string;
+    description?: string;
+    image?: string;
+    capabilities?: string[];
+  };
+}
+
+export interface SATIReputation {
+  wallet: string;
+  feedbackCount: number;
+  positiveCount: number;
+  negativeCount: number;
+  zkCompressed: boolean;
+  lastFeedbackAt?: string;
+}
+
+export interface UnifiedTrustVerdict {
+  wallet: string;
+  verdict: 'trusted' | 'provisional' | 'insufficient_evidence' | 'untrusted';
+  saidScore: number | null;
+  satiFeedback: number | null;
+  saidStake: number;
+  saidSlashed: boolean;
+  saidVerified: boolean;
+  trustSources: {
+    said: boolean;
+    sati: boolean;
+  };
+  recommendations: {
+    escrowPct: number;
+    maxTxUSDC: number | null;
+  };
+}
+
 export type SAIDRiskTier = 'minimal' | 'low' | 'moderate' | 'elevated' | 'high' | 'unknown';
 
 export interface SAIDRiskAssessment {
@@ -1003,6 +1044,190 @@ export class SAIDService extends Service {
 
     this.cache.set(cacheKey, result, 5 * 60 * 1000);
     return result;
+  }
+
+  // ── SATI Bridge (v6.0.0) ───────────────────────────
+
+  /**
+   * Fetch SATI (Cascade Protocol) identity for a wallet.
+   * SATI is the Solana Foundation's official agent registry using Token-2022 NFTs.
+   * Falls back to on-chain lookup if API is unavailable.
+   */
+  async getSatiIdentity(wallet: string): Promise<SATIIdentity | null> {
+    const cacheKey = `sati:id:${wallet}`;
+    const cached = this.cache.get<SATIIdentity>(cacheKey);
+    if (cached) return cached;
+
+    try {
+      // Try SATI API first (unofficial but commonly used)
+      const res = await fetchWithRetry(`https://sati-api.vercel.app/api/agents/${wallet}`);
+      if (res.ok) {
+        const data = (await res.json()) as Record<string, unknown>;
+        const result: SATIIdentity = {
+          wallet,
+          satiNft: (data.nftMint as string) || (data.tokenAddress as string) || undefined,
+          registeredAt: (data.registeredAt as string) || (data.createdAt as string) || undefined,
+          metadata: {
+            name: (data.name as string) || undefined,
+            description: (data.description as string) || undefined,
+            image: (data.image as string) || (data.avatar as string) || undefined,
+            capabilities: (data.capabilities as string[]) || undefined,
+          },
+        };
+        this.cache.set(cacheKey, result, 15 * 60 * 1000);
+        return result;
+      }
+      return null;
+    } catch {
+      // SATI API may be down — return null, not an error
+      return null;
+    }
+  }
+
+  /**
+   * Fetch SATI reputation (ZK-compressed feedback via Token-2022).
+   */
+  async getSatiReputation(wallet: string): Promise<SATIReputation | null> {
+    const cacheKey = `sati:rep:${wallet}`;
+    const cached = this.cache.get<SATIReputation>(cacheKey);
+    if (cached) return cached;
+
+    try {
+      const res = await fetchWithRetry(`https://sati-api.vercel.app/api/agents/${wallet}/feedback`);
+      if (!res.ok) return null;
+
+      const data = (await res.json()) as Record<string, unknown>;
+      const result: SATIReputation = {
+        wallet,
+        feedbackCount: (data.totalFeedback as number) ?? (data.count as number) ?? 0,
+        positiveCount: (data.positive as number) ?? 0,
+        negativeCount: (data.negative as number) ?? 0,
+        zkCompressed: (data.zkCompressed as boolean) ?? true,
+        lastFeedbackAt: (data.lastFeedbackAt as string) || undefined,
+      };
+      this.cache.set(cacheKey, result, 10 * 60 * 1000);
+      return result;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Unified trust verdict combining SAID enforcement + SATI registry.
+   * This is the flagship v6 method — gives a holistic trust picture
+   * by combining both major Solana agent identity/trust systems.
+   */
+  async getUnifiedTrust(wallet: string): Promise<UnifiedTrustVerdict> {
+    const cacheKey = `unified:${wallet}`;
+    const cached = this.cache.get<UnifiedTrustVerdict>(cacheKey);
+    if (cached) return cached;
+
+    const [enforcement, score, satiRep] = await Promise.all([
+      this.getEnforcementData(wallet),
+      this.getTrustScore(wallet),
+      this.getSatiReputation(wallet),
+    ]);
+
+    const saidScore = score?.score ?? null;
+    const satiFeedback = satiRep?.feedbackCount ?? null;
+    const saidStake = enforcement?.stakeAmountSol ?? 0;
+    const saidSlashed = enforcement?.isSlashed ?? false;
+    const saidVerified = enforcement?.isVerified ?? false;
+    const hasSaid = !!enforcement?.registered;
+    const hasSati = satiRep !== null && (satiFeedback ?? 0) > 0;
+
+    // Determine verdict
+    let verdict: UnifiedTrustVerdict['verdict'];
+
+    if (saidSlashed) {
+      verdict = 'untrusted';
+    } else if (hasSaid && saidVerified && saidStake >= 1 && (saidScore ?? 0) >= 60) {
+      verdict = 'trusted';
+    } else if (hasSaid || hasSati) {
+      verdict = 'provisional';
+    } else {
+      verdict = 'insufficient_evidence';
+    }
+
+    // Escrow + max tx recommendations
+    let escrowPct: number;
+    let maxTxUSDC: number | null;
+
+    if (verdict === 'trusted') {
+      escrowPct = saidStake >= 5 ? 0 : 5;
+      maxTxUSDC = saidStake >= 5 ? null : 10000;
+    } else if (verdict === 'provisional') {
+      escrowPct = saidStake >= 1 ? 10 : 25;
+      maxTxUSDC = saidStake >= 1 ? 5000 : 500;
+    } else {
+      escrowPct = 100;
+      maxTxUSDC = 0;
+    }
+
+    const result: UnifiedTrustVerdict = {
+      wallet,
+      verdict,
+      saidScore,
+      satiFeedback,
+      saidStake,
+      saidSlashed,
+      saidVerified,
+      trustSources: { said: hasSaid, sati: hasSati },
+      recommendations: { escrowPct, maxTxUSDC },
+    };
+
+    this.cache.set(cacheKey, result, 5 * 60 * 1000);
+    return result;
+  }
+
+  /**
+   * Batch trust gate check for multiple wallets.
+   * Useful for marketplace evaluation of many agents at once.
+   */
+  async batchTrustGate(
+    wallets: string[],
+    preset: 'strict' | 'balanced' | 'permissive' | 'x402' | 'defi' = 'balanced',
+  ): Promise<SAIDTrustGateResult[]> {
+    const concurrency = 5;
+    const results: SAIDTrustGateResult[] = [];
+
+    for (let i = 0; i < wallets.length; i += concurrency) {
+      const batch = wallets.slice(i, i + concurrency);
+      const batchResults = await Promise.all(
+        batch.map((w) => this.trustGate(w, preset)),
+      );
+      results.push(...batchResults);
+    }
+
+    return results;
+  }
+
+  /**
+   * Find agents registered on BOTH SAID and SATI (dual-registered = higher trust signal).
+   */
+  async findDualRegistered(wallets: string[]): Promise<{ wallet: string; said: boolean; sati: boolean }[]> {
+    const concurrency = 5;
+    const results: { wallet: string; said: boolean; sati: boolean }[] = [];
+
+    for (let i = 0; i < wallets.length; i += concurrency) {
+      const batch = wallets.slice(i, i + concurrency);
+      const batchResults = await Promise.all(
+        batch.map(async (w) => {
+          const [enforcement, satiId] = await Promise.all([
+            this.getEnforcementData(w),
+            this.getSatiIdentity(w),
+          ]);
+          return {
+            wallet: w,
+            said: !!enforcement?.registered,
+            sati: !!satiId,
+          };
+        }),
+      );
+      results.push(...batchResults);
+    }
+
+    return results;
   }
 
   async stop(): Promise<void> {

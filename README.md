@@ -4,6 +4,15 @@
 
 Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, verify other agents, view enforcement data (staking/slashing), get SACRS credit scores, run trust gate checks, browse the leaderboard, and discover agents cross-chain.
 
+## What's New in v6.0
+
+- 🆕 **Unified Trust Action** — Combines SAID Protocol enforcement data with SATI registry (Solana Foundation's official agent registry). Gives a holistic trust verdict across both systems.
+- 🆕 **SATI Identity & Reputation Lookup** — Query the SATI registry (Token-2022 NFTs, ZK-compressed feedback)
+- 🆕 **Batch Trust Gate** — Check multiple agents at once (concurrency=5) for marketplace evaluation
+- 🆕 **Dual-Registered Discovery** — Find agents registered on BOTH SAID and SATI (strongest trust signal)
+- 🔧 **15 Actions** (up from 13) — full enforcement + SATI toolkit
+- 🔧 **Enriched Provider** — Agent context now includes SATI awareness
+
 ## What's New in v5.0
 
 - 🔴 **Enforcement Data Action** — Full on-chain enforcement report: staking collateral, slashing history, economic security, verification tier
@@ -36,6 +45,7 @@ Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain ident
 | **`GET_SAID_ENFORCEMENT`** | **Full enforcement report** (staking, slashing, economic security) | **"Check enforcement for EK3mP..."** |
 | **`GET_SAID_CREDIT_SCORE`** | **SACRS 300-850 credit score with lending terms** | **"Credit score for EK3mP..."** |
 | **`SAID_TRUST_GATE`** | **Policy-based allow/deny/review** (5 presets) | **"Trust gate check for EK3mP (strict)..."** |
+| **`GET_UNIFIED_TRUST`** | **SAID + SATI combined trust verdict** | **"Full trust check for EK3mP..."** |
 
 ## Install
 
@@ -110,6 +120,18 @@ Policy-based commerce decisions:
 User: Strict trust check on EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
 Agent: Verdict: ✅ ALLOW
        Escrow: None required | Max Tx: No limit | Daily Cap: No limit
+```
+
+### Unified Trust (v6)
+
+Combines SAID enforcement with SATI registry:
+
+```
+User: Full trust check for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas
+Agent: ✅ TRUSTED
+       SAID: Registered, Verified, 5.00 SOL staked, Score: 85/100
+       SATI: 12 feedback entries (ZK-compressed)
+       Escrow: None required | Max Tx: No limit
 ```
 
 ### Trust Gate Presets
