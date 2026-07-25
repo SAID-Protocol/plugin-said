@@ -1,6 +1,6 @@
 import type { Action, IAgentRuntime, Memory, State, HandlerCallback } from '@elizaos/core';
 import { SAIDService } from './service';
-import type { SAIDEnforcementData, SAIDCreditScore, SAIDTrustGateResult } from './service';
+import type { SAIDEnforcementData, SAIDCreditScore, SAIDTrustGateResult, UnifiedTrustVerdict } from './service';
 
 // ── GET_SAID_IDENTITY ─────────────────────────────────
 
@@ -984,6 +984,93 @@ export const saidTrustGateAction: Action = {
     [
       { name: 'user', content: { text: 'DeFi trust gate for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
       { name: 'agent', content: { text: '✅ ALLOW — Meets DeFi policy (min 2 SOL stake, verified, no slashing)...' } },
+    ],
+  ],
+};
+
+// ── GET_UNIFIED_TRUST (v6.0.0) ────────────────────────
+
+export const getUnifiedTrustAction: Action = {
+  name: 'GET_UNIFIED_TRUST',
+  similes: ['UNIFIED_TRUST', 'SAID_SATI', 'COMBINED_TRUST', 'DUAL_TRUST', 'FULL_TRUST_CHECK'],
+  description: 'Get a unified trust verdict combining SAID Protocol enforcement (staking/slashing) with SATI registry (Solana Foundation agent identity). The most comprehensive trust check for Solana AI agents.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    const walletMatch = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+    if (!walletMatch) {
+      if (callback) {
+        await callback({ text: 'Please provide a valid Solana wallet address for unified trust check.' });
+      }
+      return;
+    }
+
+    const wallet = walletMatch[0];
+    const trust = await service.getUnifiedTrust(wallet);
+
+    const verdictEmoji =
+      trust.verdict === 'trusted' ? '✅' :
+      trust.verdict === 'provisional' ? '🟡' :
+      trust.verdict === 'insufficient_evidence' ? '⚫' : '🔴';
+
+    const lines = [
+      `Unified Trust Report — \`${wallet.slice(0, 8)}...\`:`,
+      ``,
+      `Verdict: ${verdictEmoji} ${trust.verdict.replace(/_/g, ' ').toUpperCase()}`,
+      ``,
+      `Trust Sources:`,
+      `  SAID Protocol: ${trust.trustSources.said ? '✅ Registered' : '❌ Not registered'}`,
+      `  SATI Registry: ${trust.trustSources.sati ? '✅ Found' : '❌ Not found'}`,
+      ``,
+      `SAID Enforcement:`,
+      `  Score: ${trust.saidScore ?? 'N/A'}/100`,
+      `  Staked: ${trust.saidStake.toFixed(2)} SOL`,
+      `  Slashed: ${trust.saidSlashed ? '⚠️ Yes' : 'Clean'}`,
+      `  Verified: ${trust.saidVerified ? '✅' : '❌'}`,
+      ``,
+      `SATI Registry:`,
+      `  Feedback Entries: ${trust.satiFeedback ?? 'N/A'}`,
+      ``,
+      `Recommendations:`,
+      trust.recommendations.escrowPct === 0
+        ? `  Escrow: None required`
+        : `  Escrow: ${trust.recommendations.escrowPct}%`,
+      trust.recommendations.maxTxUSDC === null
+        ? `  Max Transaction: No limit`
+        : trust.recommendations.maxTxUSDC === 0
+          ? `  Max Transaction: BLOCKED`
+          : `  Max Transaction: $${trust.recommendations.maxTxUSDC.toLocaleString()}`,
+      ``,
+      trust.verdict === 'trusted'
+        ? '✅ This agent is verified across multiple registries with economic backing.'
+        : trust.verdict === 'provisional'
+          ? '🟡 This agent has some trust signals but lacks full verification.'
+          : trust.verdict === 'insufficient_evidence'
+            ? '⚫ Not enough data to make a trust determination.'
+            : '🔴 This agent has been slashed — do not trust.',
+      ``,
+      `Profile: https://saidprotocol.com/agents/${wallet}`,
+    ];
+
+    if (callback) {
+      await callback({ text: lines.join('\n') });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Full trust check for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
+      { name: 'agent', content: { text: '✅ TRUSTED — SAID: Registered+Verified+Staked, SATI: 12 feedback entries...' } },
     ],
   ],
 };

@@ -14,6 +14,7 @@ import {
   getSAIDEnforcementAction,
   getSAIDCreditScoreAction,
   saidTrustGateAction,
+  getUnifiedTrustAction,
 } from './actions';
 import { saidIdentityProvider } from './provider';
 
@@ -34,6 +35,7 @@ export {
   saidTrustGateAction,
 } from './actions';
 export { saidIdentityProvider } from './provider';
+export { getUnifiedTrustAction } from './actions';
 export type {
   SAIDIdentity,
   SAIDTrustScore,
@@ -49,10 +51,20 @@ export type {
   SAIDLeaderboardEntry,
   SAIDRiskAssessment,
   SAIDRiskTier,
+  SATIIdentity,
+  SATIReputation,
+  UnifiedTrustVerdict,
 } from './service';
 
 /**
  * SAID Protocol Plugin for ElizaOS
+ *
+ * v6.0.0 — SATI integration + unified trust
+ * - NEW: Unified Trust action (combines SAID enforcement + SATI registry data)
+ * - NEW: SATI identity/reputation lookup methods
+ * - NEW: Batch trust gate (concurrency=5)
+ * - NEW: Dual-registered agent discovery (SAID + SATI)
+ * - 15 actions (up from 13)
  *
  * v5.0.0 — Enforcement-native trust toolkit
  * - NEW: Enforcement data action (staking collateral, slashing history, economic security)
@@ -86,6 +98,7 @@ export const saidPlugin: Plugin = {
     getSAIDEnforcementAction,
     getSAIDCreditScoreAction,
     saidTrustGateAction,
+    getUnifiedTrustAction,
   ],
   providers: [saidIdentityProvider],
 };
