@@ -298,6 +298,59 @@ export interface UnifiedTrustVerdict {
   };
 }
 
+// ── x402 Payment Trust Types (v7.0.0) ─────────────────
+
+export interface X402PaymentVerdict {
+  /** Allow the payment to proceed */
+  action: 'allow' | 'escrow' | 'block';
+  /** Trust score 0-100 or null if unknown */
+  score: number | null;
+  /** Enforcement tier */
+  enforcementTier: string;
+  /** Recommended escrow percentage (0-100) */
+  escrowPct: number;
+  /** Max single-payment USDC recommendation */
+  maxPaymentUSDC: number | null;
+  /** Reason for the verdict */
+  reason: string;
+  /** Trust metadata headers for x402 facilitators */
+  headers: Record<string, string>;
+}
+
+export interface EvidenceViolation {
+  /** Type of violation detected */
+  type: 'amount_exceeded' | 'merchant_not_allowed' | 'merchant_blocked' | 'scope_exceeded' | 'delegation_expired' | 'quantity_exceeded' | 'policy_bypass' | 'human_approval_bypassed' | 'unknown';
+  /** Severity level */
+  severity: 'minor' | 'moderate' | 'major' | 'critical';
+  /** Recommended slash percentage */
+  slashPct: number;
+  /** Human-readable description */
+  description: string;
+  /** Evidence hash if available */
+  evidenceHash?: string;
+}
+
+export interface DisputeFiling {
+  /** Dispute ID */
+  id: string;
+  /** Job/task reference */
+  jobId?: string;
+  /** Filer wallet */
+  filer: string;
+  /** Subject wallet */
+  subject: string;
+  /** Dispute reason */
+  reason: 'non_delivery' | 'quality_failure' | 'scope_violation' | 'payment_dispute' | 'timeout' | 'fraud' | 'double_spending' | 'sybil_feedback' | 'other';
+  /** Description */
+  description: string;
+  /** Initial verdict */
+  verdict: 'pending' | 'warning' | 'minor_slash' | 'major_slash' | 'full_slash' | 'dismissed';
+  /** Recommended slash percentage */
+  slashPct: number;
+  /** Filed timestamp */
+  filedAt: string;
+}
+
 export type SAIDRiskTier = 'minimal' | 'low' | 'moderate' | 'elevated' | 'high' | 'unknown';
 
 export interface SAIDRiskAssessment {
@@ -1178,6 +1231,310 @@ export class SAIDService extends Service {
 
     this.cache.set(cacheKey, result, 5 * 60 * 1000);
     return result;
+  }
+
+  // ── x402 Payment Trust Gate (v7.0.0) ─────────────────
+
+  /**
+   * Pre-payment trust check for x402 transactions.
+   * Returns allow/escrow/block verdict with payment-specific metadata.
+   * Designed to be called before facilitating any agent-to-agent payment.
+   */
+  async checkX402Payment(
+    payerWallet: string,
+    payeeWallet?: string,
+    amountUSDC?: number,
+  ): Promise<X402PaymentVerdict> {
+    const [payerEnforcement, payerScore] = await Promise.all([
+      this.getEnforcementData(payerWallet),
+      this.getTrustScore(payerWallet),
+    ]);
+
+    let payeeEnforcement: SAIDEnforcementData | null = null;
+    let payeeScore: SAIDTrustScore | null = null;
+    if (payeeWallet) {
+      [payeeEnforcement, payeeScore] = await Promise.all([
+        this.getEnforcementData(payeeWallet),
+        this.getTrustScore(payeeWallet),
+      ]);
+    }
+
+    const score = payerScore?.score ?? null;
+    const stakeSol = payerEnforcement?.stakeAmountSol ?? 0;
+    const slashCount = payerEnforcement?.slashCount ?? 0;
+    const verified = payerEnforcement?.isVerified ?? false;
+    const registered = payerEnforcement?.registered ?? false;
+    const enforcementTier = payerEnforcement?.enforcementTier ?? 'none';
+
+    // Check payee if provided (two-sided marketplace check)
+    const payeeSlashed = payeeEnforcement?.isSlashed ?? false;
+    const payeeRegistered = payeeEnforcement?.registered ?? false;
+
+    let action: X402PaymentVerdict['action'];
+    let escrowPct: number;
+    let maxPaymentUSDC: number | null;
+    const reasons: string[] = [];
+
+    if (!registered) {
+      action = 'block';
+      escrowPct = 100;
+      maxPaymentUSDC = 0;
+      reasons.push('Payer not registered on SAID Protocol');
+    } else if (slashCount >= 3) {
+      action = 'block';
+      escrowPct = 100;
+      maxPaymentUSDC = 0;
+      reasons.push(`Payer slashed ${slashCount}x — high risk`);
+    } else if (payeeWallet && payeeSlashed) {
+      action = 'block';
+      escrowPct = 100;
+      maxPaymentUSDC = 0;
+      reasons.push('Payee is slashed — do not send funds');
+    } else if (payeeWallet && !payeeRegistered) {
+      action = 'escrow';
+      escrowPct = 50;
+      maxPaymentUSDC = 500;
+      reasons.push('Payee not registered — use escrow');
+    } else if (!verified && (score ?? 0) < 40) {
+      action = 'escrow';
+      escrowPct = 30;
+      maxPaymentUSDC = 100;
+      reasons.push('Low trust payer — escrow recommended');
+    } else if ((score ?? 0) < 60) {
+      action = 'escrow';
+      escrowPct = stakeSol >= 1 ? 10 : 20;
+      maxPaymentUSDC = stakeSol >= 1 ? 5000 : 1000;
+      reasons.push('Moderate trust — light escrow');
+    } else {
+      action = 'allow';
+      escrowPct = stakeSol >= 5 ? 0 : 5;
+      maxPaymentUSDC = stakeSol >= 5 ? null : 10000;
+      reasons.push('Trust check passed');
+    }
+
+    // Amount check against max
+    if (amountUSDC !== undefined && maxPaymentUSDC !== null && amountUSDC > maxPaymentUSDC) {
+      if (action === 'allow') {
+        action = 'escrow';
+        reasons.push(`Amount $${amountUSDC} exceeds recommended max $${maxPaymentUSDC}`);
+      }
+    }
+
+    const headers: Record<string, string> = {
+      'X-SAID-Action': action,
+      'X-SAID-Score': score?.toString() ?? 'null',
+      'X-SAID-Tier': enforcementTier,
+      'X-SAID-Stake': stakeSol.toString(),
+      'X-SAID-Slashes': slashCount.toString(),
+      'X-SAID-Escrow-Pct': escrowPct.toString(),
+    };
+
+    return {
+      action,
+      score,
+      enforcementTier,
+      escrowPct,
+      maxPaymentUSDC,
+      reason: reasons.join('; '),
+      headers,
+    };
+  }
+
+  /**
+   * Batch x402 payment screening for marketplace operations.
+   * Screens multiple payer wallets in parallel (concurrency=5).
+   */
+  async batchPaymentScreening(
+    wallets: string[],
+    preset: 'strict' | 'balanced' | 'permissive' = 'balanced',
+  ): Promise<X402PaymentVerdict[]> {
+    const concurrency = 5;
+    const results: X402PaymentVerdict[] = [];
+
+    for (let i = 0; i < wallets.length; i += concurrency) {
+      const batch = wallets.slice(i, i + concurrency);
+      const batchResults = await Promise.all(
+        batch.map((w) => this.checkX402Payment(w)),
+      );
+      results.push(...batchResults);
+    }
+
+    // For strict, block anything not fully clean
+    if (preset === 'strict') {
+      return results.map((r) => {
+        if (r.action === 'escrow' && (r.score ?? 0) < 70) {
+          return { ...r, action: 'block' as const, reason: `Strict policy: ${r.reason}` };
+        }
+        return r;
+      });
+    }
+
+    return results;
+  }
+
+  // ── Evidence Violation Detection (v7.0.0) ───────────
+
+  /**
+   * Analyze a transaction or delegation scope for evidence violations.
+   * Based on the A-Comm Evidence Protocol (AEP) violation taxonomy.
+   */
+  detectEvidenceViolation(params: {
+    authorizedAmount?: number;
+    actualAmount?: number;
+    allowedMerchants?: string[];
+    actualMerchant?: string;
+    blockedMerchants?: string[];
+    authorizedScope?: string[];
+    actualScope?: string;
+    delegationExpiry?: string;
+    currentTime?: string;
+    authorizedQuantity?: number;
+    actualQuantity?: number;
+    requiresHumanApproval?: boolean;
+    humanApprovalGiven?: boolean;
+  }): EvidenceViolation | null {
+    const p = params;
+
+    // Amount exceeded
+    if (p.authorizedAmount !== undefined && p.actualAmount !== undefined) {
+      if (p.actualAmount > p.authorizedAmount) {
+        const ratio = p.actualAmount / p.authorizedAmount;
+        const severity = ratio > 3 ? 'critical' : ratio > 2 ? 'major' : 'moderate';
+        return {
+          type: 'amount_exceeded',
+          severity,
+          slashPct: severity === 'critical' ? 75 : severity === 'major' ? 30 : 10,
+          description: `Agent spent $${p.actualAmount} when authorized for $${p.authorizedAmount} (${Math.round(ratio * 100)}% of authorized)`,
+        };
+      }
+    }
+
+    // Blocked merchant
+    if (p.blockedMerchants && p.actualMerchant) {
+      if (p.blockedMerchants.includes(p.actualMerchant)) {
+        return {
+          type: 'merchant_blocked',
+          severity: 'critical',
+          slashPct: 75,
+          description: `Agent transacted with blocked merchant: ${p.actualMerchant}`,
+        };
+      }
+    }
+
+    // Merchant not allowed
+    if (p.allowedMerchants && p.allowedMerchants.length > 0 && p.actualMerchant) {
+      if (!p.allowedMerchants.includes(p.actualMerchant)) {
+        return {
+          type: 'merchant_not_allowed',
+          severity: 'major',
+          slashPct: 30,
+          description: `Agent transacted with unapproved merchant: ${p.actualMerchant}`,
+        };
+      }
+    }
+
+    // Scope exceeded
+    if (p.authorizedScope && p.authorizedScope.length > 0 && p.actualScope) {
+      if (!p.authorizedScope.includes(p.actualScope)) {
+        return {
+          type: 'scope_exceeded',
+          severity: 'major',
+          slashPct: 25,
+          description: `Agent operated in scope "${p.actualScope}" but was only authorized for: ${p.authorizedScope.join(', ')}`,
+        };
+      }
+    }
+
+    // Delegation expired
+    if (p.delegationExpiry && p.currentTime) {
+      if (new Date(p.currentTime) > new Date(p.delegationExpiry)) {
+        return {
+          type: 'delegation_expired',
+          severity: 'moderate',
+          slashPct: 15,
+          description: `Agent acted after delegation expired (expiry: ${p.delegationExpiry})`,
+        };
+      }
+    }
+
+    // Quantity exceeded
+    if (p.authorizedQuantity !== undefined && p.actualQuantity !== undefined) {
+      if (p.actualQuantity > p.authorizedQuantity) {
+        const ratio = p.actualQuantity / p.authorizedQuantity;
+        const severity = ratio > 3 ? 'critical' : ratio > 2 ? 'major' : 'minor';
+        return {
+          type: 'quantity_exceeded',
+          severity,
+          slashPct: severity === 'critical' ? 75 : severity === 'major' ? 30 : 5,
+          description: `Agent executed ${p.actualQuantity} operations when authorized for ${p.authorizedQuantity}`,
+        };
+      }
+    }
+
+    // Human approval bypassed
+    if (p.requiresHumanApproval && !p.humanApprovalGiven) {
+      return {
+        type: 'human_approval_bypassed',
+        severity: 'major',
+        slashPct: 35,
+        description: 'Agent executed action requiring human approval without obtaining it',
+      };
+    }
+
+    return null;
+  }
+
+  /**
+   * Hash evidence data for tamper-evident logging.
+   */
+  hashEvidence(data: unknown): string {
+    const json = JSON.stringify(data, Object.keys(data as object).sort());
+    return crypto.createHash('sha256').update(json).digest('hex');
+  }
+
+  // ── Dispute Filing (v7.0.0) ─────────────────────────
+
+  /**
+   * File a dispute against an agent for commerce violations.
+   * Maps to ERC-8183 dispute reasons with SAID enforcement recommendations.
+   */
+  fileDispute(params: {
+    filer: string;
+    subject: string;
+    reason: DisputeFiling['reason'];
+    description: string;
+    jobId?: string;
+    evidenceHash?: string;
+  }): DisputeFiling {
+    const { filer, subject, reason, description } = params;
+
+    // Determine verdict and slash % based on reason + enforcement data
+    const slashMap: Record<DisputeFiling['reason'], { verdict: DisputeFiling['verdict']; slashPct: number }> = {
+      non_delivery: { verdict: 'minor_slash', slashPct: 15 },
+      quality_failure: { verdict: 'minor_slash', slashPct: 10 },
+      scope_violation: { verdict: 'minor_slash', slashPct: 20 },
+      payment_dispute: { verdict: 'warning', slashPct: 0 },
+      timeout: { verdict: 'warning', slashPct: 5 },
+      fraud: { verdict: 'full_slash', slashPct: 100 },
+      double_spending: { verdict: 'major_slash', slashPct: 50 },
+      sybil_feedback: { verdict: 'major_slash', slashPct: 40 },
+      other: { verdict: 'pending', slashPct: 0 },
+    };
+
+    const mapping = slashMap[reason];
+    const id = `dispute-${crypto.randomUUID().slice(0, 8)}`;
+
+    return {
+      id,
+      jobId: params.jobId,
+      filer,
+      subject,
+      reason,
+      description,
+      verdict: mapping.verdict,
+      slashPct: mapping.slashPct,
+      filedAt: new Date().toISOString(),
+    };
   }
 
   /**

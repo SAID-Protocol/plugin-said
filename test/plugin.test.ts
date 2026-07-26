@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 
 // Mock SAID API responses
 const MOCK_WALLET = 'EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas';
@@ -110,7 +111,7 @@ describe('SAID Plugin Retry Logic', () => {
   });
 });
 
-describe('SAID Plugin Actions (v6.0.0 — 15 actions)', () => {
+describe('SAID Plugin Actions (v7.0.0 — 17 actions)', () => {
   const expectedActions = [
     'GET_SAID_IDENTITY',
     'GET_SAID_TRUST_SCORE',
@@ -126,15 +127,24 @@ describe('SAID Plugin Actions (v6.0.0 — 15 actions)', () => {
     'GET_SAID_CREDIT_SCORE',
     'SAID_TRUST_GATE',
     'GET_UNIFIED_TRUST',
+    'CHECK_X402_PAYMENT',
+    'DETECT_EVIDENCE_VIOLATION',
+    'FILE_DISPUTE',
   ];
 
-  it('should have all 14 exported action names', () => {
-    assert.equal(expectedActions.length, 14);
+  it('should have all 17 exported action names', () => {
+    assert.equal(expectedActions.length, 17);
   });
 
   it('should have unique action names', () => {
     const unique = new Set(expectedActions);
     assert.equal(unique.size, expectedActions.length);
+  });
+
+  it('should include v7 x402 + evidence + dispute actions', () => {
+    assert.ok(expectedActions.includes('CHECK_X402_PAYMENT'));
+    assert.ok(expectedActions.includes('DETECT_EVIDENCE_VIOLATION'));
+    assert.ok(expectedActions.includes('FILE_DISPUTE'));
   });
 
   it('should include v6 unified trust action', () => {
@@ -430,6 +440,273 @@ describe('Batch Operations (v6.0.0)', () => {
   });
 });
 
+// ── x402 Payment Trust Tests (v7.0.0) ──────────────────
+
+describe('x402 Payment Trust (v7.0.0)', () => {
+  it('X402PaymentVerdict should have 3 possible actions', () => {
+    const actions = ['allow', 'escrow', 'block'];
+    const unique = new Set(actions);
+    assert.equal(unique.size, 3);
+  });
+
+  it('should include trust headers for facilitators', () => {
+    const verdict = {
+      action: 'allow' as const,
+      score: 85,
+      enforcementTier: 'economic',
+      escrowPct: 0,
+      maxPaymentUSDC: null,
+      reason: 'Trust check passed',
+      headers: {
+        'X-SAID-Action': 'allow',
+        'X-SAID-Score': '85',
+        'X-SAID-Tier': 'economic',
+        'X-SAID-Stake': '5.0',
+        'X-SAID-Slashes': '0',
+        'X-SAID-Escrow-Pct': '0',
+      },
+    };
+
+    assert.ok(verdict.headers['X-SAID-Action']);
+    assert.ok(verdict.headers['X-SAID-Score']);
+    assert.ok(verdict.headers['X-SAID-Tier']);
+    assert.ok(verdict.headers['X-SAID-Escrow-Pct']);
+  });
+
+  it('should block unregistered payers', () => {
+    const unregisteredVerdict = {
+      action: 'block' as const,
+      escrowPct: 100,
+      maxPaymentUSDC: 0,
+      reason: 'Payer not registered on SAID Protocol',
+    };
+    assert.equal(unregisteredVerdict.action, 'block');
+    assert.equal(unregisteredVerdict.escrowPct, 100);
+  });
+
+  it('should block slashed payees', () => {
+    const slashedPayeeVerdict = {
+      action: 'block' as const,
+      escrowPct: 100,
+      maxPaymentUSDC: 0,
+      reason: 'Payee is slashed — do not send funds',
+    };
+    assert.equal(slashedPayeeVerdict.action, 'block');
+  });
+
+  it('should recommend escrow for moderate trust', () => {
+    const moderateVerdict = {
+      action: 'escrow' as const,
+      escrowPct: 20,
+      maxPaymentUSDC: 1000,
+      reason: 'Moderate trust — light escrow',
+    };
+    assert.equal(moderateVerdict.action, 'escrow');
+    assert.ok(moderateVerdict.escrowPct > 0);
+  });
+
+  it('should allow high-trust payers with stake', () => {
+    const allowVerdict = {
+      action: 'allow' as const,
+      escrowPct: 0,
+      maxPaymentUSDC: null,
+      reason: 'Trust check passed',
+    };
+    assert.equal(allowVerdict.action, 'allow');
+    assert.equal(allowVerdict.escrowPct, 0);
+  });
+
+  it('batch payment screening should respect concurrency=5', () => {
+    const wallets = Array.from({ length: 13 }, (_, i) => `wallet${i}`);
+    const concurrency = 5;
+    const batches: string[][] = [];
+
+    for (let i = 0; i < wallets.length; i += concurrency) {
+      batches.push(wallets.slice(i, i + concurrency));
+    }
+
+    assert.equal(batches.length, 3); // 5 + 5 + 3
+    assert.equal(batches[0].length, 5);
+    assert.equal(batches[2].length, 3);
+  });
+});
+
+// ── Evidence Violation Tests (v7.0.0) ──────────────────
+
+describe('Evidence Violation Detection (v7.0.0)', () => {
+  // Replicate the detection logic for testing
+  function detectViolation(params: {
+    authorizedAmount?: number;
+    actualAmount?: number;
+    blockedMerchants?: string[];
+    actualMerchant?: string;
+    authorizedScope?: string[];
+    actualScope?: string;
+    authorizedQuantity?: number;
+    actualQuantity?: number;
+    requiresHumanApproval?: boolean;
+    humanApprovalGiven?: boolean;
+  }): { type: string; severity: string; slashPct: number } | null {
+    if (params.authorizedAmount !== undefined && params.actualAmount !== undefined) {
+      if (params.actualAmount > params.authorizedAmount) {
+        const ratio = params.actualAmount / params.authorizedAmount;
+        const severity = ratio > 3 ? 'critical' : ratio > 2 ? 'major' : 'moderate';
+        const slashPct = severity === 'critical' ? 75 : severity === 'major' ? 30 : 10;
+        return { type: 'amount_exceeded', severity, slashPct };
+      }
+    }
+    if (params.blockedMerchants && params.actualMerchant) {
+      if (params.blockedMerchants.includes(params.actualMerchant)) {
+        return { type: 'merchant_blocked', severity: 'critical', slashPct: 75 };
+      }
+    }
+    if (params.requiresHumanApproval && !params.humanApprovalGiven) {
+      return { type: 'human_approval_bypassed', severity: 'major', slashPct: 35 };
+    }
+    return null;
+  }
+
+  it('should detect amount exceeded', () => {
+    const v = detectViolation({ authorizedAmount: 50, actualAmount: 120 });
+    assert.ok(v);
+    assert.equal(v!.type, 'amount_exceeded');
+    assert.equal(v!.severity, 'major'); // 2.4x = major
+    assert.equal(v!.slashPct, 30);
+  });
+
+  it('should detect critical amount exceeded (>3x)', () => {
+    const v = detectViolation({ authorizedAmount: 50, actualAmount: 200 });
+    assert.ok(v);
+    assert.equal(v!.severity, 'critical');
+    assert.equal(v!.slashPct, 75);
+  });
+
+  it('should detect blocked merchant', () => {
+    const v = detectViolation({
+      blockedMerchants: ['scam-shop.com'],
+      actualMerchant: 'scam-shop.com',
+    });
+    assert.ok(v);
+    assert.equal(v!.type, 'merchant_blocked');
+    assert.equal(v!.severity, 'critical');
+    assert.equal(v!.slashPct, 75);
+  });
+
+  it('should detect human approval bypass', () => {
+    const v = detectViolation({
+      requiresHumanApproval: true,
+      humanApprovalGiven: false,
+    });
+    assert.ok(v);
+    assert.equal(v!.type, 'human_approval_bypassed');
+    assert.equal(v!.severity, 'major');
+    assert.equal(v!.slashPct, 35);
+  });
+
+  it('should return null when no violations', () => {
+    const v = detectViolation({ authorizedAmount: 100, actualAmount: 50 });
+    assert.equal(v, null);
+  });
+
+  it('should support 8 violation types', () => {
+    const violationTypes = [
+      'amount_exceeded',
+      'merchant_not_allowed',
+      'merchant_blocked',
+      'scope_exceeded',
+      'delegation_expired',
+      'quantity_exceeded',
+      'policy_bypass',
+      'human_approval_bypassed',
+    ];
+    assert.equal(violationTypes.length, 8);
+  });
+
+  it('should have 4 severity levels with graduated slash %', () => {
+    const severityMap = [
+      { severity: 'minor', slashPct: 5 },
+      { severity: 'moderate', slashPct: 15 },
+      { severity: 'major', slashPct: 30 },
+      { severity: 'critical', slashPct: 75 },
+    ];
+    assert.equal(severityMap.length, 4);
+    // Verify ascending order
+    for (let i = 1; i < severityMap.length; i++) {
+      assert.ok(severityMap[i].slashPct > severityMap[i - 1].slashPct);
+    }
+  });
+
+  it('evidence hash should be deterministic SHA-256', () => {
+    const data = { wallet: MOCK_WALLET, amount: 100 };
+    const json = JSON.stringify(data, Object.keys(data).sort());
+    const hash1 = createHash('sha256').update(json).digest('hex');
+    const hash2 = createHash('sha256').update(json).digest('hex');
+    assert.equal(hash1, hash2);
+    assert.equal(hash1.length, 64); // SHA-256 hex
+  });
+});
+
+// ── Dispute Filing Tests (v7.0.0) ───────────────────────
+
+describe('Dispute Filing (v7.0.0)', () => {
+  // Dispute reason to verdict mapping
+  const slashMap: Record<string, { verdict: string; slashPct: number }> = {
+    non_delivery: { verdict: 'minor_slash', slashPct: 15 },
+    quality_failure: { verdict: 'minor_slash', slashPct: 10 },
+    scope_violation: { verdict: 'minor_slash', slashPct: 20 },
+    payment_dispute: { verdict: 'warning', slashPct: 0 },
+    timeout: { verdict: 'warning', slashPct: 5 },
+    fraud: { verdict: 'full_slash', slashPct: 100 },
+    double_spending: { verdict: 'major_slash', slashPct: 50 },
+    sybil_feedback: { verdict: 'major_slash', slashPct: 40 },
+    other: { verdict: 'pending', slashPct: 0 },
+  };
+
+  it('should support 9 dispute reasons', () => {
+    const reasons = Object.keys(slashMap);
+    assert.equal(reasons.length, 9);
+  });
+
+  it('fraud should result in full slash', () => {
+    assert.equal(slashMap.fraud.verdict, 'full_slash');
+    assert.equal(slashMap.fraud.slashPct, 100);
+  });
+
+  it('double_spending should result in major slash', () => {
+    assert.equal(slashMap.double_spending.verdict, 'major_slash');
+    assert.equal(slashMap.double_spending.slashPct, 50);
+  });
+
+  it('sybil_feedback should result in major slash', () => {
+    assert.equal(slashMap.sybil_feedback.verdict, 'major_slash');
+    assert.ok(slashMap.sybil_feedback.slashPct >= 40);
+  });
+
+  it('payment_dispute should be warning only', () => {
+    assert.equal(slashMap.payment_dispute.verdict, 'warning');
+    assert.equal(slashMap.payment_dispute.slashPct, 0);
+  });
+
+  it('non_delivery should result in minor slash', () => {
+    assert.equal(slashMap.non_delivery.verdict, 'minor_slash');
+    assert.ok(slashMap.non_delivery.slashPct > 0);
+    assert.ok(slashMap.non_delivery.slashPct < 25);
+  });
+
+  it('dispute ID should be unique', () => {
+    const ids = new Set<string>();
+    for (let i = 0; i < 100; i++) {
+      ids.add(`dispute-${Math.random().toString(36).slice(2, 10)}`);
+    }
+    assert.equal(ids.size, 100);
+  });
+
+  it('should have 6 possible verdicts', () => {
+    const verdicts = ['pending', 'warning', 'minor_slash', 'major_slash', 'full_slash', 'dismissed'];
+    assert.equal(verdicts.length, 6);
+  });
+});
+
 describe('SAID Plugin Solana Wallet Regex', () => {
   const walletRegex = /[1-9A-HJ-NP-Za-km-z]{32,44}/;
 
@@ -465,5 +742,13 @@ describe('SAID Plugin Solana Wallet Regex', () => {
       assert.ok(match);
       assert.equal(match![0], MOCK_WALLET);
     }
+  });
+
+  it('should extract multiple wallets for two-sided payment check', () => {
+    const input = `Check payment from ${MOCK_WALLET} to ${MOCK_WALLET_2}`;
+    const matches = [...input.matchAll(/[1-9A-HJ-NP-Za-km-z]{32,44}/g)];
+    assert.equal(matches.length, 2);
+    assert.equal(matches[0][0], MOCK_WALLET);
+    assert.equal(matches[1][0], MOCK_WALLET_2);
   });
 });

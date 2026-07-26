@@ -8,7 +8,7 @@ import { SAIDService } from './service';
  * so the agent always knows its on-chain wallet, profile URL, and
  * enforcement status without needing to call an action.
  *
- * v6.0.0 — Now includes SATI registry awareness, unified trust context, and batch capabilities
+ * v7.0.0 — Now includes x402 payment trust checks, evidence violation detection, and dispute filing
  */
 export const saidIdentityProvider: Provider = {
   name: 'said_identity',
@@ -38,7 +38,8 @@ export const saidIdentityProvider: Provider = {
       '',
       'I can check trust scores, verify agents, browse the leaderboard, discover other agents, submit feedback,',
       'assess risk, check enforcement status (staking/slashing), get SACRS credit scores, run trust gate checks,',
-      'and perform unified trust checks across SAID + SATI registries.',
+      'perform unified trust checks across SAID + SATI registries, verify x402 payments before sending,',
+      'detect evidence violations (AEP), and file disputes against bad agents.',
       '',
       'SAID enforcement features:',
       '• Staking — agents lock SOL as economic backing (slashable if they misbehave)',
@@ -48,11 +49,23 @@ export const saidIdentityProvider: Provider = {
       '• 5 policy presets: strict, balanced, permissive, x402, defi',
       '• Batch trust gate — check multiple agents at once (concurrency=5)',
       '',
+      'x402 Payment Trust (v7):',
+      '• Pre-payment trust checks — verify before facilitating agent-to-agent payments',
+      '• Two-sided checks — evaluates both payer and payee',
+      '• Returns HTTP headers for x402 facilitators (X-SAID-Action, X-SAID-Score, etc.)',
+      '• Batch payment screening for marketplace operations',
+      '',
+      'Evidence & Disputes (v7):',
+      '• Evidence violation detection (8 types per A-Comm Evidence Protocol)',
+      '• Severity tiers with graduated slash recommendations (5-75%)',
+      '• Dispute filing with ERC-8183 reason mapping',
+      '• Automated verdict suggestions (warning → full slash)',
+      '',
       'SATI integration (v6):',
       '• SATI is the Solana Foundation official agent registry (Token-2022 NFTs)',
       '• Unified Trust combines SAID enforcement + SATI registry data',
       '• Dual-registered agents (SAID + SATI) have stronger trust signals',
-      '• ZK-compressed feedback from SATI enriches reputation data',
+      '• ZK-compressed feedback from SATI enriches reputation data', 
     ];
 
     return {
