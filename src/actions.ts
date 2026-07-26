@@ -1,6 +1,6 @@
 import type { Action, IAgentRuntime, Memory, State, HandlerCallback } from '@elizaos/core';
 import { SAIDService } from './service';
-import type { SAIDEnforcementData, SAIDCreditScore, SAIDTrustGateResult, UnifiedTrustVerdict } from './service';
+import type { SAIDEnforcementData, SAIDCreditScore, SAIDTrustGateResult, UnifiedTrustVerdict, X402PaymentVerdict, EvidenceViolation, DisputeFiling } from './service';
 
 // ── GET_SAID_IDENTITY ─────────────────────────────────
 
@@ -1071,6 +1071,320 @@ export const getUnifiedTrustAction: Action = {
     [
       { name: 'user', content: { text: 'Full trust check for EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
       { name: 'agent', content: { text: '✅ TRUSTED — SAID: Registered+Verified+Staked, SATI: 12 feedback entries...' } },
+    ],
+  ],
+};
+
+// ── CHECK_X402_PAYMENT (v7.0.0) ───────────────────────
+
+export const checkX402PaymentAction: Action = {
+  name: 'CHECK_X402_PAYMENT',
+  similes: ['X402_CHECK', 'PAYMENT_TRUST', 'PRE_PAYMENT_CHECK', 'SAID_PAY', 'CHECK_PAYMENT'],
+  description: 'Pre-payment trust verification for x402 agent commerce. Checks payer (and optionally payee) before facilitating a payment. Returns allow/escrow/block with escrow %, max payment, and trust headers.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    // Extract wallet addresses (up to 2)
+    const walletMatches = text.matchAll(/[1-9A-HJ-NP-Za-km-z]{32,44}/g);
+    const wallets = [...walletMatches].map((m) => m[0]);
+
+    if (wallets.length === 0) {
+      if (callback) {
+        await callback({ text: 'Please provide at least one Solana wallet address to check. Optionally provide payer and payee wallets for a two-sided check.' });
+      }
+      return;
+    }
+
+    // Extract amount if mentioned
+    const amountMatch = text.match(/\$?([\d,]+(?:\.\d+)?)\s*(?:usdc|usd|\$)?/i);
+    const amountUSDC = amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) : undefined;
+
+    const payer = wallets[0];
+    const payee = wallets[1]; // undefined if only one wallet
+
+    const verdict = await service.checkX402Payment(payer, payee, amountUSDC);
+
+    const actionEmoji =
+      verdict.action === 'allow' ? '✅' :
+      verdict.action === 'escrow' ? '🟡' : '🔴';
+
+    const lines = [
+      `x402 Payment Trust Check`,
+      ``,
+      `Verdict: ${actionEmoji} ${verdict.action.toUpperCase()}`,
+      ``,
+      `Payer: \`${payer.slice(0, 8)}...\``,
+      payee ? `Payee: \`${payee.slice(0, 8)}...\`` : '',
+      amountUSDC ? `Amount: $${amountUSDC.toLocaleString()} USDC` : '',
+      ``,
+      `Trust Details:`,
+      `  Score: ${verdict.score ?? 'N/A'}/100`,
+      `  Enforcement Tier: ${verdict.enforcementTier}`,
+      `  Escrow Recommended: ${verdict.escrowPct}%`,
+      verdict.maxPaymentUSDC === null
+        ? '  Max Payment: No limit'
+        : verdict.maxPaymentUSDC === 0
+          ? '  Max Payment: BLOCKED'
+          : `  Max Payment: $${verdict.maxPaymentUSDC.toLocaleString()}`,
+      `  Reason: ${verdict.reason}`,
+      ``,
+      `Trust Headers (for x402 facilitators):`,
+      ...Object.entries(verdict.headers).map(([k, v]) => `  ${k}: ${v}`),
+      ``,
+      verdict.action === 'allow'
+        ? '✅ Payment is safe to proceed.'
+        : verdict.action === 'escrow'
+          ? '🟡 Use escrow — proceed with caution.'
+          : '🔴 Do not facilitate this payment.',
+    ];
+
+    if (callback) {
+      await callback({ text: lines.filter(Boolean).join('\n') });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Should I accept x402 payment from EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas for $50?' } },
+      { name: 'agent', content: { text: '✅ ALLOW — Score: 85, Payment safe to proceed...' } },
+    ],
+    [
+      { name: 'user', content: { text: 'Check payment trust from 739dnZEG4yaBWFsY8L8ZwrfhGG6dhtCSercW8Umspump to EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas' } },
+      { name: 'agent', content: { text: '🟡 ESCROW — Payer score 45, use 20% escrow...' } },
+    ],
+  ],
+};
+
+// ── DETECT_EVIDENCE_VIOLATION (v7.0.0) ────────────────
+
+export const detectEvidenceViolationAction: Action = {
+  name: 'DETECT_EVIDENCE_VIOLATION',
+  similes: ['EVIDENCE_CHECK', 'SCOPE_VIOLATION', 'CHECK_VIOLATION', 'AEP_CHECK'],
+  description: 'Detect evidence violations in agent transactions based on the A-Comm Evidence Protocol (AEP) taxonomy. Checks for amount exceeded, unauthorized merchants, scope violations, expired delegations, quantity limits, and bypassed human approval requirements.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service;
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const text = (message.content?.text as string) || '';
+
+    // Parse parameters from natural language
+    const authorizedAmount = text.match(/authorized?\s+(?:for\s+)?\$?([\d,]+(?:\.\d+)?)/i);
+    const actualAmount = text.match(/(?:spent|used|paid|transacted)\s+\$?([\d,]+(?:\.\d+)?)/i);
+    const blockedMerchant = text.match(/blocked\s+merchant[:\s]+([\w.-]+)/i);
+    const allowedMerchants = text.match(/allowed\s+merchants?[:\s]+([\w.,\s-]+)/i);
+    const actualMerchant = text.match(/merchant[:\s]+([\w.-]+)/i);
+    const authorizedQty = text.match(/authorized\s+(?:for\s+)?(\d+)\s+(?:operations?|items?|txs?|transactions?)/i);
+    const actualQty = text.match(/(?:executed|did|performed)\s+(\d+)\s+(?:operations?|items?|txs?|transactions?)/i);
+
+    const params: Parameters<SAIDService['detectEvidenceViolation']>[0] = {};
+
+    if (authorizedAmount) params.authorizedAmount = parseFloat(authorizedAmount[1].replace(/,/g, ''));
+    if (actualAmount) params.actualAmount = parseFloat(actualAmount[1].replace(/,/g, ''));
+    if (blockedMerchant) {
+      params.blockedMerchants = [blockedMerchant[1]];
+      params.actualMerchant = blockedMerchant[1];
+    }
+    if (allowedMerchants) {
+      params.allowedMerchants = allowedMerchants[1].split(/[,.\s]+/).filter(Boolean);
+    }
+    if (actualMerchant && !params.actualMerchant) params.actualMerchant = actualMerchant[1];
+    if (authorizedQty) params.authorizedQuantity = parseInt(authorizedQty[1], 10);
+    if (actualQty) params.actualQuantity = parseInt(actualQty[1], 10);
+
+    // Check for human approval keywords
+    if (/human\s+approval/i.test(text)) {
+      params.requiresHumanApproval = true;
+      params.humanApprovalGiven = /approval\s+(?:given|granted|obtained)/i.test(text);
+    }
+
+    // Check for delegation expiry
+    const expiryMatch = text.match(/expir(?:e|y|ation|ed)[:\s]+([\dT:-]+)/i);
+    if (expiryMatch) {
+      params.delegationExpiry = expiryMatch[1];
+      params.currentTime = new Date().toISOString();
+    }
+
+    // Check for scope
+    const scopeMatch = text.match(/scope[:\s]+([\w\s,]+)/i);
+    if (scopeMatch) {
+      params.authorizedScope = scopeMatch[1].split(/[,.\s]+/).filter(Boolean);
+      const actualScopeMatch = text.match(/(?:operated|acted)\s+in\s+([\w\s,]+)/i);
+      if (actualScopeMatch) params.actualScope = actualScopeMatch[1].trim();
+    }
+
+    const violation = service.detectEvidenceViolation(params);
+
+    if (!violation) {
+      if (callback) {
+        await callback({
+          text: [
+            '✅ No evidence violations detected.',
+            '',
+            'The agent\'s actions appear to be within authorized parameters.',
+            '',
+            'Checked: amount limits, merchant restrictions, scope boundaries, delegation expiry, quantity limits, human approval requirements.',
+          ].join('\n'),
+        });
+      }
+      return;
+    }
+
+    const severityEmoji =
+      violation.severity === 'critical' ? '🔴' :
+      violation.severity === 'major' ? '🟠' :
+      violation.severity === 'moderate' ? '🟡' : '🟢';
+
+    if (callback) {
+      await callback({
+        text: [
+          `${severityEmoji} Evidence Violation Detected`,
+          '',
+          `Type: ${violation.type.replace(/_/g, ' ').toUpperCase()}`,
+          `Severity: ${violation.severity.toUpperCase()}`,
+          `Recommended Slash: ${violation.slashPct}%`,
+          '',
+          `Description: ${violation.description}`,
+          '',
+          violation.slashPct >= 50
+            ? '⚠️ This is a serious violation — consider immediate slashing.'
+            : violation.slashPct >= 20
+              ? '🟡 Moderate violation — review and consider partial slashing.'
+              : '🟢 Minor violation — log and monitor for patterns.',
+        ].join('\n'),
+      });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'Agent was authorized for $50 but spent $120' } },
+      { name: 'agent', content: { text: '🟠 MAJOR VIOLATION — amount_exceeded, recommended slash: 30%' } },
+    ],
+    [
+      { name: 'user', content: { text: 'Check if agent violated scope: authorized for trading, data but operated in payments' } },
+      { name: 'agent', content: { text: '🟠 MAJOR VIOLATION — scope_exceeded, recommended slash: 25%' } },
+    ],
+  ],
+};
+
+// ── FILE_DISPUTE (v7.0.0) ─────────────────────────────
+
+export const fileDisputeAction: Action = {
+  name: 'FILE_DISPUTE',
+  similes: ['SAID_DISPUTE', 'DISPUTE_AGENT', 'FILE_COMPLAINT', 'REPORT_AGENT'],
+  description: 'File a dispute against a SAID-registered agent for commerce violations. Maps to ERC-8183 dispute reasons with SAID enforcement recommendations (warning → full slash). Includes automated verdict suggestion based on dispute reason.',
+  validate: async (runtime: IAgentRuntime) => {
+    const service = runtime.getService('said_identity') as SAIDService | null;
+    return !!service?.getIdentity();
+  },
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: unknown,
+    callback?: HandlerCallback,
+  ) => {
+    const service = runtime.getService('said_identity') as SAIDService;
+    const identity = service.getIdentity();
+    if (!identity) {
+      if (callback) await callback({ text: 'SAID identity not available.' });
+      return;
+    }
+
+    const text = (message.content?.text as string) || '';
+
+    // Extract target wallet
+    const walletMatches = text.matchAll(/[1-9A-HJ-NP-Za-km-z]{32,44}/g);
+    const wallets = [...walletMatches].map((m) => m[0]);
+
+    // Subject is the first wallet that isn't the agent itself
+    const subject = wallets.find((w) => w !== identity.wallet);
+    if (!subject) {
+      if (callback) {
+        await callback({ text: 'Please provide the wallet address of the agent you want to dispute.' });
+      }
+      return;
+    }
+
+    // Determine dispute reason from text
+    let reason: DisputeFiling['reason'] = 'other';
+    if (/non.?deliver|didn.?t\s+deliver|no\s+delivery/i.test(text)) reason = 'non_delivery';
+    else if (/quality|poor\s+work|bad\s+output|substandard/i.test(text)) reason = 'quality_failure';
+    else if (/scope|out\s+of\s+bounds|unauthorized/i.test(text)) reason = 'scope_violation';
+    else if (/payment|charged|billed|refund/i.test(text)) reason = 'payment_dispute';
+    else if (/timeout|delayed|late|slow/i.test(text)) reason = 'timeout';
+    else if (/fraud|scam|stolen|theft/i.test(text)) reason = 'fraud';
+    else if (/double.?spend|replay|duplicate/i.test(text)) reason = 'double_spending';
+    else if (/sybil|fake\s+feedback|manipulat/i.test(text)) reason = 'sybil_feedback';
+
+    // Extract description
+    const descMatch = text.match(/(?:because|reason|saying|for)\s+(.+)/i);
+    const description = descMatch ? descMatch[1].trim() : `Dispute filed via ElizaOS plugin`;
+
+    const dispute = service.fileDispute({
+      filer: identity.wallet,
+      subject,
+      reason,
+      description,
+    });
+
+    const verdictEmoji =
+      dispute.verdict === 'full_slash' ? '🔴' :
+      dispute.verdict === 'major_slash' ? '🟠' :
+      dispute.verdict === 'minor_slash' ? '🟡' :
+      dispute.verdict === 'warning' ? '🟢' : '⚫';
+
+    if (callback) {
+      await callback({
+        text: [
+          `Dispute Filed ${verdictEmoji}`,
+          ``,
+          `Dispute ID: ${dispute.id}`,
+          `Filed by: \`${identity.wallet.slice(0, 8)}...\``,
+          `Subject: \`${subject.slice(0, 8)}...\``,
+          `Reason: ${dispute.reason.replace(/_/g, ' ')}`,
+          `Description: ${dispute.description}`,
+          ``,
+          `Recommended Verdict: ${dispute.verdict.replace(/_/g, ' ').toUpperCase()}`,
+          `Recommended Slash: ${dispute.slashPct}%`,
+          `Filed At: ${dispute.filedAt}`,
+          ``,
+          dispute.slashPct >= 50
+            ? '⚠️ Serious dispute — immediate slashing recommended.'
+            : dispute.slashPct > 0
+              ? '🟡 Partial slashing recommended pending review.'
+              : '🟢 Warning only — no slashing recommended at this time.',
+          ``,
+          `This dispute has been logged and will be reviewed by the SAID enforcement system.`,
+        ].join('\n'),
+      });
+    }
+  },
+  examples: [
+    [
+      { name: 'user', content: { text: 'File a dispute against EK3mP45iwgDEEts2cEDfhAs2i4PrH63NMG7vHg2d6fas for fraud — they stole funds' } },
+      { name: 'agent', content: { text: '🔴 FULL_SLASH — Dispute filed: fraud, recommended slash: 100%' } },
+    ],
+    [
+      { name: 'user', content: { text: 'Dispute 739dnZEG4yaBWFsY8L8ZwrfhGG6dhtCSercW8Umspump for non-delivery because the task was never completed' } },
+      { name: 'agent', content: { text: '🟡 MINOR_SLASH — Dispute filed: non_delivery, recommended slash: 15%' } },
     ],
   ],
 };

@@ -1,7 +1,7 @@
 {
   "name": "@elizaos/plugin-said",
-  "version": "6.0.0",
-  "description": "SAID Protocol — on-chain Solana identity, trust scoring, and staking for ElizaOS agents",
+  "version": "7.0.0",
+  "description": "SAID Protocol — on-chain enforcement layer for AI agent commerce: identity, trust scoring, staking/slashing, x402 payment checks, evidence violations, dispute filing, and credit scores for ElizaOS agents",
   "main": "dist/index.js",
   "type": "module",
   "types": "dist/index.d.ts",

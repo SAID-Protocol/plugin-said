@@ -1,8 +1,17 @@
 # @elizaos/plugin-said
 
-**SAID Protocol** — the enforcement layer for AI agent commerce on Solana. On-chain identity, trust scoring, staking/slashing, credit scores, trust gates, and agent discovery for ElizaOS agents.
+**SAID Protocol** — the enforcement layer for AI agent commerce on Solana. On-chain identity, trust scoring, staking/slashing, x402 payment trust, evidence violation detection, dispute filing, credit scores, trust gates, and agent discovery for ElizaOS agents.
 
-Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, verify other agents, view enforcement data (staking/slashing), get SACRS credit scores, run trust gate checks, browse the leaderboard, and discover agents cross-chain.
+Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain identity on Solana automatically on first run. Agents can then check trust scores, verify other agents, view enforcement data (staking/slashing), get SACRS credit scores, run trust gate checks, verify x402 payments before sending, detect evidence violations, file disputes, browse the leaderboard, and discover agents cross-chain.
+
+## What's New in v7.0
+
+- 🔴 **CHECK_X402_PAYMENT action** — Pre-payment trust verification for x402 commerce. Two-sided checks (payer + payee), amount validation, returns allow/escrow/block verdict with HTTP headers for x402 facilitators.
+- 🔴 **DETECT_EVIDENCE_VIOLATION action** — Detects 8 types of evidence violations per the A-Comm Evidence Protocol (AEP) taxonomy: amount exceeded, unauthorized merchants, scope violations, expired delegations, quantity limits, blocked merchants, policy bypass, human approval bypass.
+- 🔴 **FILE_DISPUTE action** — File disputes against bad agents with ERC-8183 reason mapping. 9 dispute reasons with automated verdict suggestions (warning → full slash) and graduated slash recommendations.
+- 🔴 **Batch Payment Screening** — Screen multiple wallets for marketplace operations (concurrency=5)
+- 🔴 **Evidence Hashing** — SHA-256 tamper-evident evidence hashing
+- 🔧 **17 Actions** (up from 14) — full enforcement + payment + evidence + dispute toolkit
 
 ## What's New in v6.0
 
@@ -46,6 +55,9 @@ Every ElizaOS agent that uses this plugin gets a free, verifiable on-chain ident
 | **`GET_SAID_CREDIT_SCORE`** | **SACRS 300-850 credit score with lending terms** | **"Credit score for EK3mP..."** |
 | **`SAID_TRUST_GATE`** | **Policy-based allow/deny/review** (5 presets) | **"Trust gate check for EK3mP (strict)..."** |
 | **`GET_UNIFIED_TRUST`** | **SAID + SATI combined trust verdict** | **"Full trust check for EK3mP..."** |
+| **`CHECK_X402_PAYMENT`** | **Pre-payment trust check (allow/escrow/block)** | **"Should I accept x402 payment from EK3mP?"** |
+| **`DETECT_EVIDENCE_VIOLATION`** | **AEP violation detection (8 types)** | **"Agent was authorized for $50 but spent $120"** |
+| **`FILE_DISPUTE`** | **File ERC-8183 dispute with slash recommendation** | **"File dispute against EK3mP for fraud"** |
 
 ## Install
 
@@ -132,6 +144,43 @@ Agent: ✅ TRUSTED
        SAID: Registered, Verified, 5.00 SOL staked, Score: 85/100
        SATI: 12 feedback entries (ZK-compressed)
        Escrow: None required | Max Tx: No limit
+```
+
+### x402 Payment Trust (v7)
+
+Pre-payment verification before facilitating agent-to-agent transfers:
+
+```
+User: Should I accept x402 payment from EK3mP45... for $50?
+Agent: ✅ ALLOW — Score: 85/100, Payment safe to proceed
+        Headers: X-SAID-Action: allow, X-SAID-Score: 85
+```
+
+Two-sided marketplace check:
+
+```
+User: Check payment from 739dnZEG... to EK3mP45...
+Agent: 🟡 ESCROW — Payer score 45, use 20% escrow
+```
+
+### Evidence Violation Detection (v7)
+
+Detect violations based on AEP taxonomy:
+
+```
+User: Agent was authorized for $50 but spent $120
+Agent: 🟠 MAJOR VIOLATION — amount_exceeded
+        Severity: MAJOR | Recommended Slash: 30%
+```
+
+### Dispute Filing (v7)
+
+File disputes with automated verdict suggestions:
+
+```
+User: File dispute against EK3mP45... for fraud — they stole funds
+Agent: 🔴 FULL_SLASH — Dispute filed: fraud
+        Recommended Slash: 100% | ID: dispute-a1b2c3d4
 ```
 
 ### Trust Gate Presets
